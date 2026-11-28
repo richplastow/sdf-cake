@@ -21,5 +21,5 @@ with a subtle glow (28 November 2026).
   plate a recipe marks.
 - Whether it pulses, and if so how it behaves under reduced motion.
 - Its cost per pixel, given that
-  [the uniform budget](./20261127-uniform-budget.md) is already over
+  [the uniform budget](../21-uniform-budget.md) is already over
   WebGL 2's guaranteed minimum.
