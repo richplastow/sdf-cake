@@ -16,7 +16,7 @@ type: plan
   [fbm SDF](https://iquilezles.org/articles/fbmsdf/) with two octaves,
   the first on an unturned cubic lattice of the material's
   `holeCellMeters`, and on its crust colouring in `docs/src/sdf/cake.js`.
-- Feeds [Plan 19](../todo/19-plate-textures.md), whose stone plate reuses the
+- Feeds [Plan 19](./19-plate-textures.md), whose stone plate reuses the
   crumb; independent of every other plan after it.
 - An infinite fractal zoom into the crumb, the "megazoom", waits in the
   backlog, [20261126-megazoom.md](../todo/backlog/20261126-megazoom.md).

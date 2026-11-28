@@ -31,17 +31,19 @@ import { toppingChunk } from "./topping.js";
  *   to 6, the plate's 7, the topping's 8 or a decoration's, 16 and up,
  *   which the other functions map to the surface's albedo, roughness and
  *   metalness. A layer's albedo and roughness are an inclusion's, ids 50
- *   to 52, where the point hit lies in one.
+ *   to 53, where the point hit lies in one; so is a stone plate's, where
+ *   its grit speckles the surface.
  * - cakeFieldOf() returns the same with the topping, a translucent
  *   layer or a translucent decoration hidden, as `HIDE_*` and a slot name
  *   them, so a ray refracted into a translucent part can march to the
  *   part beneath; the other decorations are always drawn, so one embedded
  *   in a translucent topping shows through it. For a shadow ray, it reads
- *   the layers without their holes, the candles without their flames and
- *   the decorations without their slab's shortcut.
+ *   the layers and the plate without their holes, the candles without
+ *   their flames and the decorations without their slab's shortcut.
  * - The cake's `wonky` shapes its layers, as src/sdf/layers.js sets out,
  *   lays the topping over the wonky top, and tears the eaten cut by
- *   eatenTearAt(); the plate stays round and the decorations keep p.
+ *   eatenTearAt(); the plate stays round, though its irregularity and
+ *   holes displace and pit it, and the decorations keep p.
  * - The eaten cut is a wedge about +X, or, as the cake's `biteShare` goes
  *   from 0 to 1, a squashed elliptical bite out of the rim there, which
  *   biteDistance() gives; a share between the two mixes their cuts.
@@ -103,7 +105,11 @@ export const cakeChunk = /* glsl */ `
     if (layerPlainDistance(point, frame, slot) >= INCLUSION_INSET_METERS) {
       return 0.0;
     }
-    return inclusionAt(point, cellMeters, layerInclusionWeights[slot]);
+    return inclusionAt(
+      point,
+      cellMeters,
+      vec4(layerInclusionWeights[slot], 0.0)
+    );
   }
 
   // How far outside the holed layer, in metres, a point must lie to be in
@@ -173,7 +179,7 @@ export const cakeChunk = /* glsl */ `
       if (layerHoleFilledAt(point, slot)) return HOLE_FILL_COLOR;
       return layerCrustedColorAt(point, slot);
     }
-    if (materialId < MATERIAL_TOPPING - 0.5) return plateColor;
+    if (materialId < MATERIAL_TOPPING - 0.5) return plateAlbedoAt(point);
     if (materialId < MATERIAL_TOPPING + 0.5) return toppingColor;
     return decorationAlbedoOf(materialId, point);
   }
@@ -301,7 +307,7 @@ export const cakeChunk = /* glsl */ `
     vec3 stack = vec3(NO_SURFACE_METERS, 0.0, NO_SURFACE_METERS);
     float first = NO_SURFACE_METERS;
     if (firstSlot < 0) {
-      plate = plateField(q);
+      plate = plateField(p, q, isShadowRay);
     } else {
       first = layerDistance(
         p,
@@ -347,7 +353,9 @@ export const cakeChunk = /* glsl */ `
     );
     if (decorations.x < cake.x) cake = decorations;
     cake.x = eatenStackDistance(p, cake.x);
-    if (firstSlot >= 0 && plateBound < cake.x) plate = plateField(q);
+    if (firstSlot >= 0 && plateBound < cake.x) {
+      plate = plateField(p, q, isShadowRay);
+    }
     return plate.x < cake.x ? plate : cake;
   }
 
@@ -376,7 +384,7 @@ export const cakeChunk = /* glsl */ `
       if (layerHoleFilledAt(point, slot)) return HOLE_FILL_ROUGHNESS;
       return layerRoughnesses[slot];
     }
-    if (materialId < MATERIAL_TOPPING - 0.5) return plateRoughness;
+    if (materialId < MATERIAL_TOPPING - 0.5) return plateRoughnessAt(point);
     if (materialId < MATERIAL_TOPPING + 0.5) return toppingRoughness;
     return decorationRoughnessOf(materialId);
   }
@@ -434,16 +442,28 @@ export const createCakeUniforms = () => ({
   // Four numbers a slot: its rise, its softness, 0 to 1, and its
   // direction's cosine and sine.
   layerWonkies: { value: new Float32Array(4 * LAYER_SLOTS) },
+  // The plate's second colour: an earthenware's beige, a worn metal's
+  // patina.
+  plateAccentColor: { value: new Color() },
   plateBaseRadiusMeters: { value: 0 },
   plateBoundBottomMeters: { value: 0 },
   plateBoundRadiusMeters: { value: 0 },
   plateBoundTopMeters: { value: 0 },
   plateColor: { value: new Color() },
+  // Four numbers: the plate's hole strength, its hole cell, its inclusion
+  // cell and its irregularity, the last three in metres.
+  plateCrumb: { value: new Float32Array(4) },
+  // Four numbers: its shares of chips, nuts, raisins and grit.
+  plateInclusionWeights: { value: new Float32Array(4) },
   plateLipHeightMeters: { value: 0 },
   plateMetalness: { value: 0 },
   plateRimRadiusMeters: { value: 0 },
   plateRoughness: { value: 0 },
   plateSweepHeightMeters: { value: 0 },
+  // Four numbers: the plate's texture id, from src/cake/resolve.js, 0 plain,
+  // 1 stone, 2 earthenware, 3 worn metal, its patina's coverage, 0 to 1,
+  // and softness, in noise units, and the worn metal's wear, 0 to 1.
+  plateTexture: { value: new Float32Array(4) },
   plateThicknessMeters: { value: 0 },
   scatterCellMeters: { value: 0 },
   scatterColor: { value: new Color() },
@@ -488,7 +508,7 @@ export const createCakeUniforms = () => ({
  *   coverage, the wonkiness, the bite's share and each layer's softness
  *   within 0 and 1, each layer's hole strength and translucency within 0
  *   and 1, and each layer's rounding at the least of its radii and half
- *   its height.
+ *   its height, and the plate's hole strength within 0 and 1.
  * - Allocates nothing, so it is safe on the per-frame path.
  * @param uniforms The material's uniforms, as createCakeUniforms() made
  *   them and UniformsUtils.merge() copied them.
@@ -564,8 +584,18 @@ export const writeCakeUniforms = (uniforms, values) => {
     wonkies[4 * slot + 3] = layer.wonkySine;
   }
 
+  setColor(uniforms.plateAccentColor.value, plate.accentColor);
   uniforms.plateBaseRadiusMeters.value = Math.max(plate.baseRadiusMeters, 0);
   setColor(uniforms.plateColor.value, plate.color);
+  const plateCrumb = uniforms.plateCrumb.value;
+  plateCrumb[0] = Math.min(Math.max(plate.holeStrength, 0), 1);
+  plateCrumb[1] = Math.max(plate.holeCellMeters, 0);
+  plateCrumb[2] = Math.max(plate.inclusionCellMeters, 0);
+  plateCrumb[3] = Math.max(plate.irregularityMeters, 0);
+  const plateWeights = uniforms.plateInclusionWeights.value;
+  for (let index = 0; index < plateWeights.length; index++) {
+    plateWeights[index] = plate.inclusionWeights[index];
+  }
   uniforms.plateLipHeightMeters.value = Math.max(plate.lipHeightMeters, 0);
   uniforms.plateMetalness.value = plate.metalness;
   uniforms.plateRimRadiusMeters.value = Math.max(plate.rimRadiusMeters, 0);
@@ -574,6 +604,11 @@ export const writeCakeUniforms = (uniforms, values) => {
     plate.sweepHeightMeters,
     0,
   );
+  const plateTexture = uniforms.plateTexture.value;
+  plateTexture[0] = plate.texture;
+  plateTexture[1] = Math.min(Math.max(plate.patinaCoverage, 0), 1);
+  plateTexture[2] = Math.max(plate.patinaSoftness, 0);
+  plateTexture[3] = Math.min(Math.max(plate.wear, 0), 1);
   uniforms.plateThicknessMeters.value = Math.max(plate.thicknessMeters, 0);
 
   uniforms.toppingBaseMeters.value = Math.max(topping.baseMeters, 0);

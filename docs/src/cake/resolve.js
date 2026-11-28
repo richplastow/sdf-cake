@@ -26,6 +26,9 @@ const FULL_TURN_RADIANS = 2 * Math.PI;
 // The kinds of inclusion, in the order of a layer's `inclusionWeights`, as
 // a recipe layer's `inclusions` names their counts.
 const INCLUSION_COUNT_KEYS = ["chocolateChips", "nuts", "raisins"];
+// The same for a plate's `inclusions`, with the grit a stone plate is
+// flecked with as the fourth.
+const PLATE_INCLUSION_COUNT_KEYS = [...INCLUSION_COUNT_KEYS, "grit"];
 // The drips' irregularity, which src/sdf/topping.js templates in: their
 // phase warped by up to DRIP_WARP_RADIANS, DRIP_WARP_WAVES times round the
 // cake, and their length swelling by up to DRIP_SWELL, unitless, of their
@@ -51,6 +54,15 @@ const NO_PART_COLOR = "#000000";
 // smooth minimum reads up to a quarter of its blend less, and
 // src/sdf/topping.js sets that blend to the thickness.
 const SKIRT_BULGE_PER_THICKNESS = 0.25;
+// The ids of a plate's textures, which a palette entry names by its
+// `texture`, left out for plain: src/sdf/plate.js templates them into the
+// shader, so the two never drift.
+export const PLATE_TEXTURE_IDS = {
+  plain: 0,
+  stone: 1,
+  earthenware: 2,
+  wornMetal: 3,
+};
 // The least a cut leaves of the cake: one degree, so the most eaten cake is
 // a sliver, never a sheet of zero width that a march could hit.
 const SLIVER_RADIANS = Math.PI / 180;
@@ -87,8 +99,17 @@ export const EATEN_MAX_RADIANS = FULL_TURN_RADIANS - SLIVER_RADIANS;
  * - The cake's `wonky`, 0 to 1, is the recipe's, and its
  *   `wonkyPhasesRadians`, its outline's three phases, come from its hash,
  *   as src/cake/wonky.js draws them.
+ * - The plate's `texture`, an id of `PLATE_TEXTURE_IDS`, is its
+ *   material's, 0, plain, if it names none; so are its `accentColor`,
+ *   `#000000` if none, and its `patinaCoverage`, `patinaSoftness` and
+ *   `wear`, 0 if none. Its crumb resolves as a layer's does, from its
+ *   material's `holeStrength` and `holeCellMeters`, its recipe's optional
+ *   `inclusions`, counting a fourth kind, `grit`, and `irregularityMeters`,
+ *   all 0 for none; its `inclusionCellMeters` takes its volume as a
+ *   cylinder of its rim radius and thickness, and its `inclusionWeights`
+ *   number four.
  * - A cake with no plate resolves to a plate of all zeros, coloured
- *   `#000000`.
+ *   `#000000`, with `texture` 0.
  * - The cake's `biteShare` is 1 where the recipe's `biteDontSlice` is
  *   true, a bite in place of a slice, and 0 where it is false.
  * - The eaten angle is the least fraction of a full turn, in radians,
@@ -233,7 +254,8 @@ export const eatenRadiansForFraction = (fraction) =>
  *   above 0.
  * - It holds at most `LAYER_SLOTS` layers, and each layer's rounding is at
  *   most the least of its radii and half its height, and its
- *   `irregularityMeters` lies within 0 and `MAX_IRREGULARITY_METERS`.
+ *   `irregularityMeters` lies within 0 and `MAX_IRREGULARITY_METERS`, as
+ *   does the plate's, where it gives one.
  * - Its countable decorations, every kind but a scattered one, total at
  *   most `DECORATION_SLOTS`.
  * - Every material it names, the plate's, the topping's and each layer's,
@@ -309,6 +331,17 @@ export const validateRecipe = (recipe) => {
       );
     }
   });
+
+  const plateIrregularityMeters = plate?.irregularityMeters ?? 0;
+  if (
+    !(plateIrregularityMeters >= 0) ||
+    plateIrregularityMeters > MAX_IRREGULARITY_METERS
+  ) {
+    problems.push(
+      "The plate's irregularity lies outside 0 to " +
+        `${MAX_IRREGULARITY_METERS} m.`,
+    );
+  }
 
   const materialNames = [
     ...(plate ? [plate.material] : []),
@@ -394,7 +427,7 @@ export const dripTermOf = (dripMeters, dripWaves, radiusMeters) =>
 
 /** #### Works out a cake's two bounding cylinders, in place
  * - The plate's spans its underside to its lip's top, of radius its rim
- *   plus half its thickness.
+ *   plus half its thickness, grown all round by its irregularity.
  * - The stack's spans the lowest bottom of its used layers, those taller
  *   than 0, to their highest top, of radius the widest of their two radii,
  *   grown all round by their greatest irregularity, then by the topping's
@@ -420,7 +453,8 @@ export const dripTermOf = (dripMeters, dripWaves, radiusMeters) =>
  * @param layers The cake's layers, each its `bottomMeters`,
  *   `heightMeters`, `bottomRadiusMeters`, `topRadiusMeters` and
  *   `irregularityMeters`.
- * @param plate The cake's plate, its lengths in metres.
+ * @param plate The cake's plate, its lengths in metres, its
+ *   `irregularityMeters` among them.
  * @param topping The cake's topping, its lengths in metres.
  * @param wonky The cake's wonkiness, 0 to 1; read as 0 below 0.
  * @returns The bounds.
@@ -436,14 +470,20 @@ export const writeCakeBounds = (
   // The plate's stroked profile reaches half its thickness past the rim,
   // down to its underside, one thickness below the origin, and up to the
   // lip's top, at the sweep's height plus the lip's.
+  // A displaced plate reaches up to its irregularity beyond that.
   const plateThicknessMeters = Math.max(plate.thicknessMeters, 0);
+  const plateIrregularityMeters = Math.max(plate.irregularityMeters, 0);
   writeBoundingCylinder(
     bounds.plate,
-    -plateThicknessMeters,
+    -plateThicknessMeters - plateIrregularityMeters,
     plate.rimRadiusMeters > 0
-      ? plate.rimRadiusMeters + 0.5 * plateThicknessMeters
+      ? plate.rimRadiusMeters +
+          0.5 * plateThicknessMeters +
+          plateIrregularityMeters
       : 0,
-    Math.max(plate.sweepHeightMeters, 0) + Math.max(plate.lipHeightMeters, 0),
+    Math.max(plate.sweepHeightMeters, 0) +
+      Math.max(plate.lipHeightMeters, 0) +
+      plateIrregularityMeters,
   );
 
   let stackBottomMeters = Infinity;
@@ -562,8 +602,9 @@ const isFraction = (value) => value >= 0 && value <= 1;
 
 /** #### Resolves a recipe's plate, or its lack of one, to plain numbers
  * @param plate The recipe's plate, or `null` for none.
- * @returns The plate's lengths in metres, colour, roughness and metalness;
- *   all zeros, coloured `#000000`, for no plate.
+ * @returns The plate's lengths in metres, colour, roughness, metalness,
+ *   texture id, accent colour, patina and crumb, as resolveRecipe() sets
+ *   out; all zeros, coloured `#000000`, for no plate.
  */
 const resolvePlate = (plate) => {
   if (!plate) {
@@ -576,9 +617,25 @@ const resolvePlate = (plate) => {
       color: NO_PART_COLOR,
       roughness: 0,
       metalness: 0,
+      holeStrength: 0,
+      holeCellMeters: 0,
+      inclusionCellMeters: 0,
+      inclusionWeights: [0, 0, 0, 0],
+      irregularityMeters: 0,
+      accentColor: NO_PART_COLOR,
+      patinaCoverage: 0,
+      patinaSoftness: 0,
+      wear: 0,
+      texture: PLATE_TEXTURE_IDS.plain,
     };
   }
   const material = MATERIALS[plate.material];
+  const counts = PLATE_INCLUSION_COUNT_KEYS.map(
+    (key) => plate.inclusions?.[key] ?? 0,
+  );
+  const total = counts.reduce((sum, count) => sum + count, 0);
+  const volumeMeters3 =
+    Math.PI * plate.rimRadiusMeters ** 2 * plate.thicknessMeters;
   return {
     baseRadiusMeters: plate.baseRadiusMeters,
     rimRadiusMeters: plate.rimRadiusMeters,
@@ -588,6 +645,16 @@ const resolvePlate = (plate) => {
     color: material.color,
     roughness: material.roughness,
     metalness: material.metalness,
+    holeStrength: material.holeStrength,
+    holeCellMeters: material.holeCellMeters,
+    inclusionCellMeters: total > 0 ? Math.cbrt(volumeMeters3 / total) : 0,
+    inclusionWeights: counts.map((count) => (total > 0 ? count / total : 0)),
+    irregularityMeters: plate.irregularityMeters ?? 0,
+    accentColor: material.accentColor ?? NO_PART_COLOR,
+    patinaCoverage: material.patinaCoverage ?? 0,
+    patinaSoftness: material.patinaSoftness ?? 0,
+    wear: material.wear ?? 0,
+    texture: PLATE_TEXTURE_IDS[material.texture ?? "plain"],
   };
 };
 

@@ -23,7 +23,7 @@ type: plan
   front, 47° up.
 - Builds on [Plan 02](../done/02-plate-and-layers.md)'s lights and
   [Plan 11](../done/11-cast-shadows.md)'s marched shadows; follows
-  [Plan 19](19-plate-textures.md), so the sheen is judged over the wear.
+  [Plan 19](../done/19-plate-textures.md), so the sheen is judged over the wear.
 - Rests on Three.js r187's
   [lights_physical_pars_fragment.glsl.js](https://raw.githubusercontent.com/mrdoob/three.js/r187/src/renderers/shaders/ShaderChunk/lights_physical_pars_fragment.glsl.js),
   whose RE_IndirectSpecular_Physical(radiance, irradiance,

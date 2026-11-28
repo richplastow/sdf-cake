@@ -74,6 +74,9 @@ export const raymarchFragmentShader = /* glsl */ `
   const float SURFACE_EPSILON_METERS = 0.0001;
   // The offset either side of a hit point over which the normal is read.
   const float NORMAL_EPSILON_METERS = 0.0005;
+  // The step either way along each axis, in metres, over which a plate
+  // texture's height is read, forward, to bend the normal at a hit.
+  const float PLATE_BUMP_EPSILON_METERS = 0.0001;
   // The ambient occlusion of a holed layer's cavities: the hole strength,
   // unitless, up to which it fades in from none, under every holed
   // material's, so a strength springing to or from 0 never switches it in
@@ -293,8 +296,9 @@ export const raymarchFragmentShader = /* glsl */ `
 
   // Marches the ray from the start distance until it hits the cake, runs
   // out of steps or passes the end distance, where it leaves the bound,
-  // stepping IRREGULARITY_STEP_FACTOR of the distance while any layer has
-  // an irregularity, and that over 1 + WONKY_GRADIENT x wonky.
+  // stepping IRREGULARITY_STEP_FACTOR of the distance while any layer or
+  // the plate has an irregularity, and that over 1 + WONKY_GRADIENT x
+  // wonky.
   Hit march(
     vec3 origin,
     vec3 direction,
@@ -306,6 +310,7 @@ export const raymarchFragmentShader = /* glsl */ `
     for (int slot = 0; slot < LAYER_SLOTS; slot++) {
       if (layerCrumbs[slot].w > 0.0) stepFactor = IRREGULARITY_STEP_FACTOR;
     }
+    if (plateCrumb.w > 0.0) stepFactor = IRREGULARITY_STEP_FACTOR;
     stepFactor /= 1.0 + WONKY_GRADIENT * wonky;
     for (int i = 0; i < MAX_MARCH_STEPS; i++) {
       vec2 field = cakeField(origin + direction * hit.distanceMeters);
@@ -415,6 +420,23 @@ export const raymarchFragmentShader = /* glsl */ `
     return normalize((cameraWorldMatrix * vec4(directionView, 0.0)).xyz);
   }
 
+  // The plate's unit normal at p, bent by its texture's bumps: Blinn's
+  // bump mapping, https://dl.acm.org/doi/10.1145/965139.507101, from the
+  // height's forward differences along each axis, so three more reads,
+  // the normal tilted against the height's gradient across the surface.
+  // A texture with no bumps leaves it as it is.
+  vec3 plateBumpNormal(vec3 normal, vec3 p) {
+    if (!plateHasBump()) return normal;
+    const float e = PLATE_BUMP_EPSILON_METERS;
+    float height = plateHeightAt(p);
+    vec3 gradient = vec3(
+      plateHeightAt(p + vec3(e, 0.0, 0.0)) - height,
+      plateHeightAt(p + vec3(0.0, e, 0.0)) - height,
+      plateHeightAt(p + vec3(0.0, 0.0, e)) - height
+    ) / e;
+    return normalize(normal - (gradient - dot(gradient, normal) * normal));
+  }
+
   // The light a surface point reflects towards the viewer, split as
   // Three.js's ReflectedLight: the material at it, as
   // lights_physical_fragment builds it for a mesh without maps, lit by each
@@ -422,7 +444,10 @@ export const raymarchFragmentShader = /* glsl */ `
   // hemisphere lights, with a holed layer's cavities warmed and occluded.
   // It takes the material id, the unit normal and the point in the world,
   // the unit direction from the point towards the viewer, and what the
-  // cake's shadows leave out, as cakeFieldOf() takes it.
+  // cake's shadows leave out, as cakeFieldOf() takes it. A plate hit is
+  // shaded with its normal bent by plateBumpNormal(), so a plate seen
+  // through a translucent part is too; the shadow march keeps the
+  // geometric one.
   ReflectedLight shadeAt(
     float materialId,
     vec3 normal,
@@ -470,7 +495,11 @@ export const raymarchFragmentShader = /* glsl */ `
     // The geometry in view space, where Three.js keeps its lights, as
     // lights_fragment_begin takes it from a mesh's varyings.
     vec3 geometryPosition = (viewMatrix * vec4(point, 1.0)).xyz;
-    vec3 geometryNormal = transformDirection(normal, viewMatrix);
+    vec3 shadingNormal = normal;
+    if (abs(materialId - MATERIAL_PLATE) < 0.5) {
+      shadingNormal = plateBumpNormal(normal, point);
+    }
+    vec3 geometryNormal = transformDirection(shadingNormal, viewMatrix);
     vec3 geometryViewDir = transformDirection(toViewer, viewMatrix);
     vec3 geometryClearcoatNormal = vec3(0.0);
 

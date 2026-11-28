@@ -368,8 +368,8 @@ export const RECIPES = [
     biteDontSlice: false,
     // A simple pancake: one thin layer of batter, browned where it met the
     // pan, on a rustic slab of grey stone: flat and thick, with no sweep or
-    // lip, its edge rounded by the profile's stroke. No topping or
-    // decorations.
+    // lip, its edge rounded by the profile's stroke, its top faintly
+    // uneven and flecked with grit. No topping or decorations.
     plate: {
       material: "stone",
       baseRadiusMeters: 0.12,
@@ -377,6 +377,8 @@ export const RECIPES = [
       sweepHeightMeters: 0,
       lipHeightMeters: 0,
       thicknessMeters: 0.02,
+      irregularityMeters: 0.0005,
+      inclusions: { grit: 400 },
     },
     layers: [
       {
@@ -682,14 +684,17 @@ export const RECIPES = [
     biteDontSlice: false,
     // A Vietnamese cow cake, bánh bò: two green pandan sponges, browned
     // where they baked against the tin, with cream between, on a thick,
-    // shallow wooden plate. No topping or decorations.
+    // shallow earthenware plate, brown and beige, pitted and flecked with
+    // grit. No topping or decorations.
     plate: {
-      material: "wood",
+      material: "earthenware",
       baseRadiusMeters: 0.115,
       rimRadiusMeters: 0.13,
       sweepHeightMeters: 0.005,
       lipHeightMeters: 0.001,
       thicknessMeters: 0.012,
+      irregularityMeters: 0.0005,
+      inclusions: { grit: 260 },
     },
     layers: [
       {

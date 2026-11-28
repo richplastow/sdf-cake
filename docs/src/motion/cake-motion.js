@@ -79,10 +79,12 @@ const SLOT_STAGGER_SECONDS = 0.03;
 // the length spring, and surface numbers on the colour spring. A layer's
 // inclusion weights, an array, and its scorch seed, a whole number, are not
 // sprung: retargetParts() copies them in, so a seed never passes through
-// the whole numbers between two cakes'. A layer's wonky numbers are surface
-// numbers too: its `rise`, its `soft` as 0 or 1, and its direction as
-// `wonkyCosine` and `wonkySine`, as surfaceOfLayer() derives them, so they
-// ease between cakes and a layer appearing from nothing takes them at once.
+// the whole numbers between two cakes'. The plate's texture id, accent
+// colour, patina coverage and softness, wear, and inclusion weights are
+// copied in the same way. A layer's wonky numbers are surface numbers too: its
+// `rise`, its `soft` as 0 or 1, and its direction as `wonkyCosine` and
+// `wonkySine`, as surfaceOfLayer() derives them, so they ease between
+// cakes and a layer appearing from nothing takes them at once.
 const COLOR_CHANNELS = ["r", "g", "b"];
 const LAYER_LENGTH_KEYS = [
   "bottomRadiusMeters",
@@ -112,12 +114,15 @@ const LAYER_SURFACE_KEYS = [
 ];
 const PLATE_LENGTH_KEYS = [
   "baseRadiusMeters",
+  "holeCellMeters",
+  "inclusionCellMeters",
+  "irregularityMeters",
   "lipHeightMeters",
   "rimRadiusMeters",
   "sweepHeightMeters",
   "thicknessMeters",
 ];
-const PLATE_SURFACE_KEYS = ["metalness", "roughness"];
+const PLATE_SURFACE_KEYS = ["holeStrength", "metalness", "roughness"];
 const TOPPING_LENGTH_KEYS = ["pileMeters", "roundingMeters", "thicknessMeters"];
 const TOPPING_SURFACE_KEYS = ["invisible", "roughness", "translucency"];
 
@@ -187,7 +192,11 @@ export const createCakeMotion = (cake) => {
       ...copyPart(layer),
       inclusionWeights: [...layer.inclusionWeights],
     })),
-    plate: copyPart(cake.plate),
+    plate: {
+      ...copyPart(cake.plate),
+      inclusionWeights: [...cake.plate.inclusionWeights],
+      accentColor: channelsOfHex(cake.plate.accentColor),
+    },
     topping: copyPart(cake.topping),
     bounds: {
       plate: { ...cake.bounds.plate },
@@ -402,6 +411,23 @@ const retargetParts = (motion, cake) => {
     cake.plate.rimRadiusMeters > 0,
     motion.plate.lengths.rimRadiusMeters.value < SETTLE_METERS,
   );
+  // The plate's texture, accent colour, patina, wear and inclusion weights
+  // switch at once, and a vanishing plate keeps its own, as it keeps its
+  // colour.
+  if (cake.plate.rimRadiusMeters > 0) {
+    const { values } = motion.plate;
+    values.patinaCoverage = cake.plate.patinaCoverage;
+    values.patinaSoftness = cake.plate.patinaSoftness;
+    values.wear = cake.plate.wear;
+    values.texture = cake.plate.texture;
+    for (let index = 0; index < COLOR_CHANNELS.length; index++) {
+      const channel = COLOR_CHANNELS[index];
+      values.accentColor[channel] = channelOfHex(cake.plate.accentColor, index);
+    }
+    for (let index = 0; index < values.inclusionWeights.length; index++) {
+      values.inclusionWeights[index] = cake.plate.inclusionWeights[index];
+    }
+  }
   retargetPart(
     motion.topping,
     cake.topping,
@@ -557,17 +583,20 @@ export const toppingFooting = (layers, footing) => {
 const channelOfHex = (hex, index) =>
   parseInt(hex.slice(1 + 2 * index, 3 + 2 * index), 16) / 255;
 
+/** Gives a `#rrggbb` colour as sRGB channels, `r`, `g` and `b`, 0 to 1. */
+const channelsOfHex = (hex) => ({
+  r: channelOfHex(hex, 0),
+  g: channelOfHex(hex, 1),
+  b: channelOfHex(hex, 2),
+});
+
 /** Clamps a number to 0 to 1. */
 const clampUnit = (value) => Math.min(Math.max(value, 0), 1);
 
 /** Copies a resolved part, with its colour as sRGB channels. */
 const copyPart = (part) => ({
   ...part,
-  color: {
-    r: channelOfHex(part.color, 0),
-    g: channelOfHex(part.color, 1),
-    b: channelOfHex(part.color, 2),
-  },
+  color: channelsOfHex(part.color),
 });
 
 /** #### Creates one decoration's state and values, empty

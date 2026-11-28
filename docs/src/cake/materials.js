@@ -17,6 +17,41 @@ const ARTEMIS_SCORCH_CLUSTERING = 0;
 const ARTEMIS_SCORCH_COVERAGE = 0.3;
 const ARTEMIS_SCORCH_SCALE = 1.5;
 
+// The pits of the stone and earthenware plates: the hole strength, 0 to 1,
+// and the hole cell, in metres, that src/sdf/plate.js cuts from its field,
+// so the pits are under a millimetre across.
+const STONE_HOLE_CELL_METERS = 0.003;
+const STONE_HOLE_STRENGTH = 0.25;
+
+// The pits of the worn metal plates, a faint sponge in the shading only (a
+// bump, so the silhouette stays smooth): the hole strength, 0 to 1, the
+// share of SPONGE_DEPTH_METERS in src/sdf/plate.js the deepest pits reach,
+// 0 for none; and the hole cell, in metres, the size of the pits' noise.
+const COPPER_HOLE_STRENGTH = 0.05;
+const GOLD_HOLE_STRENGTH = 0.03;
+const METAL_HOLE_CELL_METERS = 0.001;
+
+// The earthenware plate's beige, as an sRGB `#rrggbb` colour, which its
+// brown mottles towards.
+const EARTHENWARE_BEIGE_COLOR = "#d4c2a0";
+
+// The patina a worn metal plate wears: sRGB `#rrggbb` colours, verdigris on
+// the copper, a dull brownish tarnish on the gold; how much of the plate it
+// covers, as the noise threshold it passes, 0 to 1, higher covering more,
+// and how softly its edge fades, in noise units. The copper has only a few
+// strong patches, with faint wisps over the rest; the gold more patches,
+// with a blurrier edge, and no wisps. A worn metal's `wear`, 0 to 1, is how
+// far it is worn beyond the gold: more scratches and dents, in smaller
+// clumps, and wisps of patina.
+const COPPER_PATINA_COLOR = "#3f7a6a";
+const COPPER_PATINA_COVERAGE = 0.17;
+const COPPER_PATINA_SOFTNESS = 0.06;
+const COPPER_WEAR = 1;
+const GOLD_PATINA_COLOR = "#8a7a4e";
+const GOLD_PATINA_COVERAGE = 0.25;
+const GOLD_PATINA_SOFTNESS = 0.15;
+const GOLD_WEAR = 0;
+
 // The rise of a soft layer, unitless, on the scale of a material's `rise`:
 // a cream or jam levels up over the sag of the sponge beneath it.
 const SOFT_RISE = 0.5;
@@ -40,7 +75,18 @@ const SOFT_RISE = 0.5;
 // brown and grey. A layer's material may give a `rise`, -1 to 1, how far
 // its top sags, below 0, or domes, above 0, with the cake's `wonky`, as
 // src/cake/wonky.js shapes it, and `soft`, true for a filling that is set
-// off its sponge and oozes past it; left out, they are 0 and false.
+// off its sponge and oozes past it; left out, they are 0 and false. A
+// plate's material may give a `texture`, `"earthenware"`, `"stone"` or
+// `"wornMetal"`, which src/sdf/plate.js draws over its colour and
+// roughness, as src/cake/resolve.js numbers it; left out, the plate is
+// plain. A stone or earthenware plate's `holeStrength` and `holeCellMeters`
+// cut its pits. A second `accentColor`, an sRGB `#rrggbb` string, is the
+// beige an `"earthenware"` plate mottles towards and the patina a
+// `"wornMetal"` one wears; a `"wornMetal"` one also gives its
+// `patinaCoverage`, 0 to 1, the noise threshold the patina passes, higher
+// covering more, its `patinaSoftness`, in noise units, how softly its
+// edge fades, and its `wear`, 0 to 1, as above. A worn metal's
+// `holeStrength` and `holeCellMeters` cut a faint sponge of pits.
 export const MATERIALS = {
   sponge: {
     color: "#eed59a",
@@ -328,8 +374,13 @@ export const MATERIALS = {
     color: "#d4b36a",
     roughness: 0.45,
     metalness: 1,
-    holeStrength: 0,
-    holeCellMeters: 0,
+    holeStrength: GOLD_HOLE_STRENGTH,
+    holeCellMeters: METAL_HOLE_CELL_METERS,
+    texture: "wornMetal",
+    accentColor: GOLD_PATINA_COLOR,
+    patinaCoverage: GOLD_PATINA_COVERAGE,
+    patinaSoftness: GOLD_PATINA_SOFTNESS,
+    wear: GOLD_WEAR,
   },
   brazilYellowChina: {
     color: "#fedd00",
@@ -342,21 +393,29 @@ export const MATERIALS = {
     color: "#8c8b87",
     roughness: 0.95,
     metalness: 0,
-    holeStrength: 0,
-    holeCellMeters: 0,
+    holeStrength: STONE_HOLE_STRENGTH,
+    holeCellMeters: STONE_HOLE_CELL_METERS,
+    texture: "stone",
   },
-  wood: {
+  earthenware: {
     color: "#9d8372",
-    roughness: 0.8,
+    roughness: 0.9,
     metalness: 0,
-    holeStrength: 0,
-    holeCellMeters: 0,
+    holeStrength: STONE_HOLE_STRENGTH,
+    holeCellMeters: STONE_HOLE_CELL_METERS,
+    texture: "earthenware",
+    accentColor: EARTHENWARE_BEIGE_COLOR,
   },
   brushedCopper: {
     color: "#c07a4a",
     roughness: 0.45,
     metalness: 1,
-    holeStrength: 0,
-    holeCellMeters: 0,
+    holeStrength: COPPER_HOLE_STRENGTH,
+    holeCellMeters: METAL_HOLE_CELL_METERS,
+    texture: "wornMetal",
+    accentColor: COPPER_PATINA_COLOR,
+    patinaCoverage: COPPER_PATINA_COVERAGE,
+    patinaSoftness: COPPER_PATINA_SOFTNESS,
+    wear: COPPER_WEAR,
   },
 };

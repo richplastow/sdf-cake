@@ -8,7 +8,8 @@
 import { linearColorOf, toGlslFloat } from "./decorations.js";
 
 /** #### The inclusion kinds, each a volume of material inside a layer
- * - In the order of a layer's inclusion weights: chips, nuts, raisins.
+ * - In the order of the inclusion weights: chips, nuts, raisins, then
+ *   grit, which only a stone plate draws, flecked into its surface.
  * - Each is an ellipsoid of its semi-axes along x, y and z, in metres,
  *   with its material id, its colour as an sRGB `#rrggbb` string and its
  *   roughness, 0 to 1: first guesses to tune by eye.
@@ -34,6 +35,13 @@ export const INCLUSION_KINDS = [
     materialId: 52,
     roughness: 0.5,
     semiAxesMeters: [0.005, 0.003, 0.004],
+  },
+  {
+    name: "grit",
+    color: "#7d6c5e", // greyish brown
+    materialId: 53,
+    roughness: 0.7,
+    semiAxesMeters: [0.002, 0.001, 0.0015],
   },
 ];
 
@@ -89,8 +97,9 @@ const INCLUSION_REACH_METERS = Math.max(
  *   larger through, narrower; warmedCrumbAlbedo() warms the crumb deep in
  *   a hole.
  * - inclusionAt() gives the material id of the inclusion at a point inside
- *   a layer, 50 to 52, or 0 where it lies in none; inclusionAlbedoOf()
- *   and inclusionRoughnessOf() map that id to its surface.
+ *   a layer, or on a stone plate, 50 to 53, or 0 where it lies in none;
+ *   inclusionAlbedoOf() and inclusionRoughnessOf() map that id to its
+ *   surface.
  * - irregularityAt() gives the displacement of a layer's distance.
  */
 export const crumbChunk = /* glsl */ `
@@ -146,14 +155,14 @@ export const crumbChunk = /* glsl */ `
     INCLUSION_KINDS[0].materialId,
   )};
   // The kinds' colours in linear space, roughnesses and semi-axes in
-  // metres, in INCLUSION_KINDS's order: chips, nuts, raisins.
-  const vec3 INCLUSION_COLORS[3] = vec3[](
+  // metres, in INCLUSION_KINDS's order: chips, nuts, raisins, grit.
+  const vec3 INCLUSION_COLORS[4] = vec3[](
     ${INCLUSION_KINDS.map((kind) => linearColorOf(kind.color)).join(",\n    ")}
   );
-  const float INCLUSION_ROUGHNESSES[3] = float[](
+  const float INCLUSION_ROUGHNESSES[4] = float[](
     ${INCLUSION_KINDS.map((kind) => toGlslFloat(kind.roughness)).join(", ")}
   );
-  const vec3 INCLUSION_SEMI_AXES_METERS[3] = vec3[](
+  const vec3 INCLUSION_SEMI_AXES_METERS[4] = vec3[](
     ${INCLUSION_KINDS.map(semiAxesOf).join(",\n    ")}
   );
   // The colour, in linear space, and roughness of the chocolate that fills
@@ -294,13 +303,13 @@ export const crumbChunk = /* glsl */ `
   // The material id of the inclusion holding p, or 0.0 where p lies in
   // none. The items sit one a cell, anywhere in a jittered grid of cells
   // of the edge given, in metres, each an ellipsoid of a kind drawn by its
-  // hash against the weights, the shares of chips, nuts and raisins, and
-  // turned by its hash. Only the cell holding p and its nearest neighbour
+  // hash against the weights, the shares of chips, nuts, raisins and grit,
+  // and turned by its hash. Only the cell holding p and its nearest neighbour
   // on each axis are checked, iq's eight-cell trick,
   // https://iquilezles.org/articles/sdfrepetition/: an item in any other
   // cell lies at least half a cell away. A cell under
   // INCLUSION_LEAST_CELL_METERS holds none.
-  float inclusionAt(vec3 p, float cellMeters, vec3 weights) {
+  float inclusionAt(vec3 p, float cellMeters, vec4 weights) {
     if (cellMeters < INCLUSION_LEAST_CELL_METERS) return 0.0;
     vec3 inCells = p / cellMeters;
     vec3 base = floor(inCells);
@@ -310,8 +319,12 @@ export const crumbChunk = /* glsl */ `
         base + vec3(float(i & 1), float((i >> 1) & 1), float(i >> 2)) * side;
       uint hash = cellHash(cell);
       float pick = unitOfHash(hash);
-      int kind = pick < weights.x ? 0 : pick < weights.x + weights.y ? 1 : 2;
-      if (pick >= weights.x + weights.y + weights.z) continue;
+      float upToChips = weights.x;
+      float upToNuts = upToChips + weights.y;
+      float upToRaisins = upToNuts + weights.z;
+      if (pick >= upToRaisins + weights.w) continue;
+      int kind = pick < upToChips ? 0 : pick < upToNuts ? 1 :
+        pick < upToRaisins ? 2 : 3;
       hash = nextHash(hash);
       vec3 jitter = vec3(unitOfHash(hash), 0.0, 0.0);
       hash = nextHash(hash);
