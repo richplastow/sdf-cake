@@ -8,20 +8,26 @@
  * canvas, and turns it slowly like a turntable. A drag on the canvas turns and
  * tilts it, pausing the slow turn while held; the scroll wheel, a trackpad's
  * scroll or pinch, a touch screen's pinch, and a Cmd-drag up and down, or a
- * Ctrl-drag off Apple devices, zoom; a double-click eases the drag's turn and
- * tilt and the zoom back to the view at load. The eaten slider along the
- * bottom, Left and Right, and the two arrow buttons eat the cake step by step,
- * and from the slider's ends walk on along the tour, each cake becoming the
- * next on springs, its decorations sinking away first and the next cake's
- * dropping in last, with the location hash kept in step. The reveal slider up
- * the right, Up and Down take the cake apart part by part, and Escape hides and
- * shows the controls. Each presentation cake with a script,
+ * Ctrl-drag off Apple devices, zoom; a Shift-drag or a two-finger drag pans
+ * the view, which may pass its limit only while held and springs back to it
+ * on release; a double-click eases the drag's turn and tilt, the pan and the
+ * zoom back to the view at load. The eaten slider along the bottom, Left and
+ * Right, and the two arrow buttons eat the cake step by step, and from the
+ * slider's ends walk on along the tour, each cake becoming the next on
+ * springs, its decorations sinking away first and the next cake's dropping in
+ * last, with the location hash kept in step: the Previous button walks back
+ * from the first step, the Left key does not, and Shift + Left walks back
+ * from any step. The reveal slider up the right, Up and Down take the cake
+ * apart part by part, Space stops and starts the turntable, and Escape
+ * hides and shows the controls. Cmd + Ctrl + T (Ctrl + Alt + T off Apple
+ * devices) cycles the colour scheme, System, Light, Dark, kept in
+ * `localStorage`. Each presentation cake with a script,
  * src/tour/scripts.js, captions where its sliders are, and autoplays,
  * src/tour/autoplay.js: the visitor's own arrow or slider pauses it, and the
- * Play/Pause button at the top right resumes it. There the visitor's moves
- * keep to autoplay's path, src/tour/path.js, one stop at a time, and a
- * blocked one prompts the key that works. The camera stays fitted to the
- * cake. That is the whole of Presentation Mode, the only mode so far.
+ * Play/Pause button at the top right, or the P key, resumes it. There the
+ * visitor's moves keep to autoplay's path, src/tour/path.js, one stop at a
+ * time, and a blocked one prompts the key that works. The camera stays fitted
+ * to the cake. That is the whole of Presentation Mode, the only mode so far.
  */
 
 import {
@@ -50,6 +56,9 @@ import {
 } from "./camera/fit.js";
 import { connectDrag } from "./input/drag.js";
 import {
+  clampPan,
+  panMetersPerPixel,
+  panView,
   startViewReset,
   stepViewReset,
   turnView,
@@ -66,7 +75,13 @@ import {
 } from "./motion/cake-motion.js";
 import { CAMERA_SPRING, createSpring, stepSpring } from "./motion/spring.js";
 import { uniformVectorsOf } from "./raymarch/uniform-budget.js";
-import { stepColorSchemeBlend } from "./scene/color-scheme.js";
+import {
+  isLightSchemeOf,
+  loadColorSchemeMode,
+  nextColorSchemeMode,
+  saveColorSchemeMode,
+  stepColorSchemeBlend,
+} from "./scene/color-scheme.js";
 import { createLights, setLightsForColorScheme } from "./scene/lights.js";
 import { createRaymarchQuad } from "./scene/quad.js";
 import {
@@ -164,6 +179,10 @@ const TURNTABLE_EASE_SECONDS = 0.3;
 // view. First guesses, to tune by eye.
 const MAX_ZOOM_RATIO = 3;
 const MIN_ZOOM_RATIO = 0.375;
+// The pan's limit, as a multiple of the radius of the sphere the camera
+// fits round the cake, unitless: the view's centre never passes the cake's
+// edge, on any cake.
+const PAN_LIMIT_RATIO = 1;
 // Whether the render scale adapts to the frame time. When false, it holds
 // at START_RENDER_SCALE, capped at the ceiling, so a frame-time
 // measurement compares like with like.
@@ -222,17 +241,34 @@ rig.add(
 const quad = createRaymarchQuad(camera);
 scene.add(rig, quad);
 
-// Light Mode lights the scene brighter and flatter than Dark Mode, as the
-// page's own CSS follows the preferred scheme. The blend starts at its
-// scheme, so the page loads with no fade, and a switch fades it over
-// COLOR_SCHEME_TRANSITION_SECONDS in the animation loop.
+// Light Mode lights the scene brighter and flatter than Dark Mode. The mode,
+// System, Light or Dark, is the one kept in `localStorage`, read here, before
+// the shader compiles, and written to `<html>` as `data-color-scheme`, which
+// the page's CSS turns into `color-scheme`; System follows the preferred
+// scheme live. The blend starts at its scheme, so the page loads with no
+// fade, and a switch fades it over COLOR_SCHEME_TRANSITION_SECONDS in the
+// animation loop.
 const darkScheme = matchMedia("(prefers-color-scheme: dark)");
-let isLightScheme = !darkScheme.matches;
+let colorSchemeMode = loadColorSchemeMode(() => localStorage);
+document.documentElement.dataset.colorScheme = colorSchemeMode;
+let isLightScheme = isLightSchemeOf(colorSchemeMode, darkScheme.matches);
 let colorSchemeBlend = isLightScheme ? 1 : 0; // 0 Dark Mode to 1 Light Mode
 darkScheme.addEventListener("change", (event) => {
-  isLightScheme = !event.matches;
+  isLightScheme = isLightSchemeOf(colorSchemeMode, event.matches);
 });
 setLightsForColorScheme(lights, colorSchemeBlend, quad.material.uniforms);
+
+/** #### Steps the colour scheme's mode: System, Light, Dark, System
+ * - Writes the mode to `<html>` and to `localStorage`, which may fail
+ *   silently, so the cycle then holds for the session only. The lights
+ *   fade to the new scheme in the animation loop.
+ */
+const cycleColorScheme = () => {
+  colorSchemeMode = nextColorSchemeMode(colorSchemeMode);
+  document.documentElement.dataset.colorScheme = colorSchemeMode;
+  isLightScheme = isLightSchemeOf(colorSchemeMode, darkScheme.matches);
+  saveColorSchemeMode(() => localStorage, colorSchemeMode);
+};
 
 /** #### Compiles the shader before the first frame, and logs its budget
  * - Waits for the compile and link through Three.js's compileAsync(),
@@ -394,15 +430,30 @@ const cakeRaise = createSpring(0);
 const sphere = { centerMeters: 0, radiusMeters: 0 };
 let isCameraJumping = true;
 
-// The view a drag, a zoom and a double-click change, and its ease back to
-// the view at load; done at load.
-const view = { pitchRadians: 0, yawRadians: 0, zoomLog: 0 };
+// The view a drag, a zoom, a pan and a double-click change, and its ease
+// back to the view at load; done at load. The pan is the camera's offset in
+// its own plane, in metres at the cake's depth: right and up.
+const view = {
+  panXMeters: 0,
+  panYMeters: 0,
+  pitchRadians: 0,
+  yawRadians: 0,
+  zoomLog: 0,
+};
 const viewReset = {
+  fromPanXMeters: 0,
+  fromPanYMeters: 0,
   fromPitchRadians: 0,
   fromYawRadians: 0,
   fromZoomLog: 0,
   progress: 1,
 };
+// The pan springs back to its limit, towards the clamped pan, kept apart
+// from `view` so the view may pass the limit while held. The clamped pan is
+// a scratch object, so the per-frame path allocates nothing.
+const panXSpring = createSpring(0);
+const panYSpring = createSpring(0);
+const clampedPan = { panXMeters: 0, panYMeters: 0 };
 
 // With reduced motion, the turntable holds still instead of turning slowly;
 // a drag still turns it.
@@ -601,14 +652,25 @@ const revealByVisitor = (delta) => {
   if (stepReveal(delta) && guess !== null) noteRevealByVisitor(guess);
 };
 
-/** #### Handles the visitor's Left, by key or button
+/** #### Handles the visitor's Left key
+ * - Does nothing, and leaves autoplay playing, on a cake page's first
+ *   eaten step: the key never walks to the previous cake, which the
+ *   Previous button and goPreviousPage() do. Elsewhere it is
+ *   goPrevious()'s.
+ */
+const goLeft = () => {
+  if (isCakePage(PAGES[pageIndex]) && eatenStep === 0) return;
+  goPrevious();
+};
+
+/** #### Handles the visitor's Previous button, and the Left key past step 0
  * - Pauses autoplay first, so a walk back leaves the page it reaches
  *   autoplaying afresh.
  * - Does nothing on the welcome page; on an interlude, goes back one page,
- *   slowly; on a cake page, steps the eaten slider back, if
- *   gatedDeltaOf() allows it.
+ *   slowly; on a cake page, steps the eaten slider back, and from its first
+ *   step walks to the previous page, if gatedDeltaOf() allows it.
  */
-const goLeft = () => {
+const goPrevious = () => {
   if (autoplay !== null) pause(autoplay);
   const page = PAGES[pageIndex];
   if (page.kind === "welcome") return;
@@ -616,6 +678,16 @@ const goLeft = () => {
     if (gatedDeltaOf(-1, "eaten") !== 0) stepEaten(-1);
     return;
   }
+  const previous = previousPageIndex(pageIndex, PAGES);
+  if (previous !== null) goToPage(previous, BACK_WALK_TIME_SCALE);
+};
+
+/** #### Handles the visitor's Shift + Left
+ * - Pauses autoplay, then walks to the previous page, slowly, from any
+ *   eaten step and past autoplay's path. Does nothing on the first page.
+ */
+const goPreviousPage = () => {
+  if (autoplay !== null) pause(autoplay);
   const previous = previousPageIndex(pageIndex, PAGES);
   if (previous !== null) goToPage(previous, BACK_WALK_TIME_SCALE);
 };
@@ -659,9 +731,24 @@ const playActionNow = () => {
   return autoplay.isPaused || isAtEnd(autoplay) ? "play" : "pause";
 };
 
+/** #### Toggles autoplay between play and pause, for the button and ‘p’
+ * - Does nothing with no autoplay, where the button is hidden, nor at the
+ *   end of a cake, where it is disabled.
+ */
+const togglePlayPause = () => {
+  if (playActionNow() === null || isAtEnd(autoplay)) return;
+  if (autoplay.isPaused) play(autoplay);
+  else pause(autoplay);
+};
+
 /** #### Places the rig and the camera to show the view
  * - The rig stands at its sprung height, and the camera at its sprung
- *   distance times the zoom.
+ *   distance times the zoom, offset by the pan along the camera's own
+ *   right and up axes: the camera has a fixed rotation of −elevation about
+ *   X, so its right is the rig's X, and its up is
+ *   `(0, cos(elevation), −sin(elevation))`. The look direction does not
+ *   change, so a pan slides the view in its plane and neither zooms nor
+ *   turns it, and the rig carries the offset round with the turn.
  * - The cake's turn is its yaw about its vertical axis, then its pitch
  *   towards the viewer, as pureland-simulator's paper turns: Euler angles
  *   `(pitch, yaw, 0)` in the order `XYZ`. The rig takes the inverse,
@@ -677,11 +764,29 @@ const placeView = () => {
     "YXZ",
   );
   const distanceMeters = cameraDistance.value * Math.exp(view.zoomLog);
+  const sinElevation = Math.sin(CAMERA_ELEVATION_RADIANS);
+  const cosElevation = Math.cos(CAMERA_ELEVATION_RADIANS);
   camera.position.set(
-    0,
-    distanceMeters * Math.sin(CAMERA_ELEVATION_RADIANS),
-    distanceMeters * Math.cos(CAMERA_ELEVATION_RADIANS),
+    view.panXMeters,
+    distanceMeters * sinElevation + view.panYMeters * cosElevation,
+    distanceMeters * cosElevation - view.panYMeters * sinElevation,
   );
+};
+
+/** #### Pans the view by a drag, cancelling a reset under way where it is
+ * - One CSS pixel moves the view by panMetersPerPixel() at the camera's
+ *   distance now, zoom included, so the cake follows the pointer.
+ * @param deltaXPixels The drag's change to the right, in CSS pixels.
+ * @param deltaYPixels The drag's change downwards, in CSS pixels.
+ */
+const panBy = (deltaXPixels, deltaYPixels) => {
+  viewReset.progress = 1;
+  const metersPerPixel = panMetersPerPixel(
+    cameraDistance.value * Math.exp(view.zoomLog),
+    CAMERA_FOV_DEGREES,
+    camera.view.fullHeight,
+  );
+  panView(deltaXPixels, deltaYPixels, metersPerPixel, view);
 };
 
 /** Zooms the view, cancelling a reset under way where it is. */
@@ -733,12 +838,17 @@ new ResizeObserver(([entry]) => {
   resize(entry.contentRect.width, entry.contentRect.height);
 }).observe(canvas);
 
-// A drag turns the cake, or with the modifier held, Cmd on Apple devices
-// and Ctrl on others, zooms by its up and down, cancelling a reset under
-// way where it is; a pinch zooms by the fingers' spread, so the cake keeps
-// pace with them.
+// A drag turns the cake; with Shift held it pans the view, and with the
+// modifier held, Cmd on Apple devices and Ctrl on others, it zooms by its up
+// and down, Shift winning over the modifier. Each cancels a reset under way
+// where it is. A pinch zooms by the fingers' spread, so the cake keeps pace
+// with them, and pans by their midpoint's move.
 connectDrag(canvas, {
-  onDrag: (deltaXPixels, deltaYPixels, isModified) => {
+  onDrag: (deltaXPixels, deltaYPixels, isModified, isShifted) => {
+    if (isShifted) {
+      panBy(deltaXPixels, deltaYPixels);
+      return;
+    }
     if (isModified) {
       zoomBy(deltaYPixels * VIEW_ZOOM_LOG_PER_PIXEL);
       return;
@@ -755,7 +865,10 @@ connectDrag(canvas, {
   onHold: () => {
     isHeld = true;
   },
-  onPinch: (spreadRatio) => zoomBy(-Math.log(spreadRatio)),
+  onPinch: (spreadRatio, midDeltaXPixels, midDeltaYPixels) => {
+    zoomBy(-Math.log(spreadRatio));
+    panBy(midDeltaXPixels, midDeltaYPixels);
+  },
   onRelease: () => {
     isHeld = false;
   },
@@ -798,7 +911,10 @@ const sliders = connectSliders(controls, {
 connectKeys({
   onDown: () => revealByVisitor(-1),
   onLeft: goLeft,
+  onPlayPause: togglePlayPause,
+  onPreviousPage: goPreviousPage,
   onRight: goRight,
+  onSchemeCycle: cycleColorScheme,
   onSpace: () => {
     isTurntableOn = !isTurntableOn;
   },
@@ -806,7 +922,7 @@ connectKeys({
 });
 const arrows = connectCakeArrows(controls, {
   onNext: goRight,
-  onPrevious: goLeft,
+  onPrevious: goPrevious,
 });
 const dialogs = connectDialogs({
   onButton: (pageKey) => {
@@ -819,14 +935,10 @@ const tourPrompt = connectPrompt({
   },
 });
 const caption = connectCaption();
-// The Play/Pause button takes the action it shows: Play resumes autoplay
-// from the beat the sliders are at, and Pause pauses it.
+// The Play/Pause button takes the action it shows, as ‘p’ does: Play
+// resumes autoplay from the beat the sliders are at, and Pause pauses it.
 const playButton = connectPlayButton(controls, {
-  onPress: () => {
-    if (autoplay === null) return;
-    if (autoplay.isPaused) play(autoplay);
-    else pause(autoplay);
-  },
+  onPress: togglePlayPause,
 });
 showSliders();
 showPageControls();
@@ -838,6 +950,35 @@ connectControlsToggle();
 window.addEventListener("hashchange", () => {
   goToPage(pageIndexForHash(location.hash, PAGES));
 });
+
+/** #### Springs the pan back to its limit while nothing holds the view
+ * - The limit is `PAN_LIMIT_RATIO` times the fitted sphere's radius, so it
+ *   follows the cake: a pan beyond a shrinking cake's limit eases in, and a
+ *   page that shows no cake, whose sphere has radius 0, eases the pan to
+ *   the centre.
+ * - Runs only while no press holds the cake and no reset runs, and mirrors
+ *   the view's pan into the springs every frame, so a drag, a pan and a
+ *   reset own the pan the rest of the time, and a hold passes the limit
+ *   freely. Uses `CAMERA_SPRING`.
+ * - Allocates nothing, so it is safe on the per-frame path.
+ * @param deltaSeconds The time elapsed since the last frame, in seconds.
+ */
+const stepPanSnapback = (deltaSeconds) => {
+  clampPan(clampedPan, PAN_LIMIT_RATIO * sphere.radiusMeters, view);
+  panXSpring.value = view.panXMeters;
+  panYSpring.value = view.panYMeters;
+  panXSpring.target = clampedPan.panXMeters;
+  panYSpring.target = clampedPan.panYMeters;
+  if (isHeld || viewReset.progress < 1) {
+    panXSpring.velocity = 0;
+    panYSpring.velocity = 0;
+    return;
+  }
+  stepSpring(panXSpring, CAMERA_SPRING, deltaSeconds);
+  stepSpring(panYSpring, CAMERA_SPRING, deltaSeconds);
+  view.panXMeters = panXSpring.value;
+  view.panYMeters = panYSpring.value;
+};
 
 /** #### Steps the camera's springs towards the fit of the cake's values
  * - The distance fits the sphere round the bounding cylinders, grown by
@@ -936,6 +1077,7 @@ const renderFrame = (timestampMs) => {
   writeCakeUniforms(quad.material.uniforms, motion.values);
   stepCameraFit(transitionTimeScale * deltaSeconds);
   stepViewReset(deltaSeconds, viewReset, view);
+  stepPanSnapback(deltaSeconds);
   placeView();
   // The render scale follows the frame time once the loading screen has
   // begun to fade, so the first draw's stall never counts. Setting the

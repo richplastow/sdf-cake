@@ -98,19 +98,38 @@
     </div>
     <div class="prompt" role="status">
       <p data-prompt="up" hidden>
-        Press the ‘Up’ key ↑ for more layers…
+        <span data-input="keyboard">
+          Press the ‘Up’ key ↑ for more layers…
+        </span>
+        <span data-input="touch">
+          Drag the Reveal slider up for more layers…
+        </span>
       </p>
       <p data-prompt="bite" hidden>
-        Press the ‘Right’ key → to take a bite…
+        <span data-input="keyboard">
+          Press the ‘Right’ key → to take a bite…
+        </span>
+        <span data-input="touch">Tap the right arrow to take a bite…</span>
       </p>
       <p data-prompt="blocked-up" hidden>
-        No next cake until this one is revealed: press the ‘Up’ key ↑ for
-        more layers…
+        <span data-input="keyboard">
+          No next cake until this one is revealed: press the ‘Up’ key ↑
+          for more layers…
+        </span>
+        <span data-input="touch">
+          No next cake until this one is revealed: drag the Reveal slider up
+          for more layers…
+        </span>
       </p>
       <div data-prompt="guess blocked-reveal" hidden>
         <p data-prompt="guess" hidden>Make your guess: what cake is this?</p>
         <p data-prompt="blocked-reveal" hidden>
-          No next cake until this one is revealed: press ‘Reveal…’
+          <span data-input="keyboard">
+            No next cake until this one is revealed: press ‘Reveal…’
+          </span>
+          <span data-input="touch">
+            No next cake until this one is revealed: tap ‘Reveal…’
+          </span>
         </p>
         <button type="button">Reveal…</button>
       </div>
@@ -118,40 +137,92 @@
         <h2 data-cake-name></h2>
         <p>
           <span data-prompt="name" hidden>
-            Press the ‘Right’ key → for the next cake.
+            <span data-input="keyboard">
+              Press the ‘Right’ key → for the next cake.
+            </span>
+            <span data-input="touch">
+              Tap the right arrow for the next cake.
+            </span>
           </span>
           <span data-prompt="name-next" hidden>
-            Keep pressing ‘Right’ → to reach the next cake
+            <span data-input="keyboard">
+              Keep pressing ‘Right’ → to reach the next cake
+            </span>
+            <span data-input="touch">
+              Keep tapping the right arrow to reach the next cake
+            </span>
           </span>
           <span data-prompt="name-deeper" hidden>
-            Keep pressing ‘Right’ → to delve deeper
+            <span data-input="keyboard">
+              Keep pressing ‘Right’ → to delve deeper
+            </span>
+            <span data-input="touch">
+              Keep tapping the right arrow to delve deeper
+            </span>
           </span>
         </p>
       </div>
       <p data-prompt="end" hidden>
-        Press the ‘Right’ key → for the next cake.
+        <span data-input="keyboard">
+          Press the ‘Right’ key → for the next cake.
+        </span>
+        <span data-input="touch">Tap the right arrow for the next cake.</span>
       </p>
       <p data-prompt="end-last" hidden>
-        That was the last cake, crumbs and all! Press the ‘Right’ key → to
-        loosen your belt.
+        <span data-input="keyboard">
+          That was the last cake, crumbs and all! Press the ‘Right’ key →
+          to loosen your belt.
+        </span>
+        <span data-input="touch">
+          That was the last cake, crumbs and all! Tap the right arrow to
+          loosen your belt.
+        </span>
       </p>
-      <p data-prompt="next-up" hidden>Next, press the ‘Up’ key ↑</p>
-      <p data-prompt="next-right" hidden>Next, press the ‘Right’ key →</p>
+      <p data-prompt="next-up" hidden>
+        <span data-input="keyboard">Next, press the ‘Up’ key ↑</span>
+        <span data-input="touch">Next, drag the Reveal slider up</span>
+      </p>
+      <p data-prompt="next-right" hidden>
+        <span data-input="keyboard">Next, press the ‘Right’ key →</span>
+        <span data-input="touch">Next, tap the right arrow</span>
+      </p>
       <p data-prompt="back-down" hidden>
-        To go back, press the ‘Down’ key ↓
+        <span data-input="keyboard">
+          To go back, press the ‘Down’ key ↓
+        </span>
+        <span data-input="touch">To go back, drag the Reveal slider down</span>
       </p>
       <p data-prompt="back-left" hidden>
-        To go back, press the ‘Left’ key ←
+        <span data-input="keyboard">
+          To go back, press the ‘Left’ key ←
+        </span>
+        <span data-input="touch">To go back, tap the left arrow</span>
+      </p>
+      <p data-prompt="back-previous" hidden>
+        <span data-input="keyboard">
+          To go back, press Shift + Left ←
+        </span>
+        <span data-input="touch">To go back, tap the left arrow</span>
       </p>
     </div>
     <dialog class="tour-dialog" data-page="welcome">
       <h1>Happy International Cake Day!</h1>
       <h2>So let’s start with… ‘Guess the cake!’</h2>
-      <p>
-        Up ↑ and Down ↓ build the cake layer by layer. Left ← and
-        Right → eat it, and walk between cakes. Space stops and starts the
-        turntable, and Escape hides the controls. Drag to orbit the cake,
-        scroll or pinch to zoom, and double-click to reset the view.
+      <p data-input="keyboard">
+        Up ↑ and Down ↓ build the cake layer by layer. Left ← and Right
+        → eat it, and Right walks on to the next cake at the end. Shift +
+        Left ← goes back a cake from any step. Space stops and starts the
+        turntable, P plays and pauses the presentation, and Escape hides the
+        controls. Command + Ctrl + T (Ctrl + Alt + T on Windows and Linux)
+        cycles the colours through System, Light and Dark. Drag to orbit the
+        cake, Shift + drag to pan, scroll or pinch to zoom, and double-click
+        to reset the view.
+      </p>
+      <p data-input="touch">
+        Drag the Reveal slider up and down to build the cake layer by layer.
+        Drag the Eaten slider along the bottom, or tap the left and right
+        arrows, to eat it and walk between cakes. Drag with one finger to
+        orbit the cake, drag with two fingers to pan, and pinch to zoom.
       </p>
       <button type="button">Feed me cake!</button>
     </dialog>
@@ -159,8 +230,9 @@
       <h1>Fun facts!</h1>
       <h2>Now for a slice of cake history.</h2>
       <p>
-        Each cake tells its own story. Watch, or take over with the arrow
-        keys.
+        Each cake tells its own story. Watch, or take over with
+        <span data-input="keyboard">the arrow keys.</span>
+        <span data-input="touch">the sliders and arrow buttons.</span>
       </p>
       <button type="button">Tell me more!</button>
     </dialog>

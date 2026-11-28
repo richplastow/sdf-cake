@@ -1,10 +1,15 @@
 /*
  * The page follows the operating system's light or dark mode through
- * `color-scheme`, `light-dark()` and the system colour `CanvasText`, so it
- * needs no media query. The cake keeps its own colours
- * whatever the colour scheme: src/cake/materials.js sets them. Where a ray
- * misses the cake, the fragment shader writes a clear pixel, so the page
- * colour shows through the transparent canvas as the background.
+ * `color-scheme`, `light-dark()` and the system colour `CanvasText`, so its
+ * colours need no media query. src/main.js writes the colour scheme's mode,
+ * `system`, `light` or `dark`, as `data-color-scheme` on `<html>`, and the
+ * two rules after the custom properties turn Light and Dark into a fixed
+ * `color-scheme`; System keeps `light dark`. The only media queries are
+ * `prefers-reduced-motion`, and `hover: none` with `pointer: coarse`, which
+ * says which of a prompt's two wordings to show. The cake keeps its own
+ * colours whatever the colour scheme: src/cake/materials.js sets them. Where
+ * a ray misses the cake, the fragment shader writes a clear pixel, so the
+ * page colour shows through the transparent canvas as the background.
  */
 
 :root {
@@ -80,9 +85,44 @@
   font-family: system-ui, sans-serif;
 }
 
+/*
+ * The colour scheme cycle's Light Mode and Dark Mode, set by src/main.js
+ * as `data-color-scheme`: a fixed `color-scheme` makes every `light-dark()`
+ * colour and `CanvasText` follow it, whatever the operating system prefers.
+ */
+:root[data-color-scheme="light"] {
+  color-scheme: light;
+}
+
+:root[data-color-scheme="dark"] {
+  color-scheme: dark;
+}
+
 body {
   background-color: var(--page-color);
   color: CanvasText;
+}
+
+/*
+ * Each prompt and dialog holds its words twice, for a keyboard and for a
+ * touch screen, in `data-input` elements: a touch screen, which has no
+ * hover and a coarse pointer, shows the `touch` ones, and every other
+ * device the `keyboard` ones. `display: none` hides the other, as `hidden`
+ * would lose to any later `display` rule; `revert` gives an element back
+ * its own, inline for a span and block for a paragraph.
+ */
+[data-input="touch"] {
+  display: none;
+}
+
+@media (hover: none) and (pointer: coarse) {
+  [data-input="keyboard"] {
+    display: none;
+  }
+
+  [data-input="touch"] {
+    display: revert;
+  }
 }
 
 /*

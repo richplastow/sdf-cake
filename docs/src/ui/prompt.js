@@ -12,8 +12,8 @@
  *   `"blocked-up"`, `"blocked-reveal"`, `"name"`, `"name-next"` or
  *   `"name-deeper"`, the guess flow's, `"end"` or `"end-last"`,
  *   autoplay's at the end of a presentation cake or the last one,
- *   `"next-up"`, `"next-right"`, `"back-down"` or
- *   `"back-left"`, src/tour/path.js's hint for a blocked move, or `null`
+ *   `"next-up"`, `"next-right"`, `"back-down"`, `"back-left"` or
+ *   `"back-previous"`, src/tour/path.js's hint for a blocked move, or `null`
  *   for none, and the cake's name for the name prompts.
  */
 export const connectPrompt = ({ onReveal }) => {

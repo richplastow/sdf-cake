@@ -69,7 +69,8 @@ export const gateMove = (delta, eatenStep, path, revealStop, slider) => {
  * @param path The script's path, as pathOf() gives it.
  * @param revealStop The reveal slider's current stop.
  * @returns The prompt kind: `"next-up"` or `"next-right"` forward,
- *   `"back-down"` or `"back-left"` back, or `null` off the path.
+ *   `"back-down"`, `"back-left"` or `"back-previous"` back, or `null` off
+ *   the path.
  */
 export const hintOf = (delta, eatenStep, path, revealStop) => {
   const index = pathIndexOf(eatenStep, path, revealStop);
@@ -79,7 +80,10 @@ export const hintOf = (delta, eatenStep, path, revealStop) => {
       ? "next-up"
       : "next-right";
   }
-  return backSliderAt(index, path) === "reveal" ? "back-down" : "back-left";
+  if (backSliderAt(index, path) === "reveal") return "back-down";
+  // At eaten step 0 the Left key does nothing, so the way back is
+  // Shift + Left, or the Previous button.
+  return eatenStep === 0 ? "back-previous" : "back-left";
 };
 
 /** #### Gives the greatest reveal stop on the path at eaten step 0

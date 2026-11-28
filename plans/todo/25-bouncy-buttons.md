@@ -7,7 +7,7 @@ type: plan
 ## Context
 
 - The second of five launch-polish plans; follows
-  [24](24-more-controls.md), whose ‘p’ key the play/pause tooltip names.
+  [24](../done/24-more-controls.md), whose ‘p’ key the play/pause tooltip names.
 - Buttons: the cake arrows ([cake-arrows.js](../../docs/src/ui/cake-arrows.js)),
   the play button ([play-button.js](../../docs/src/ui/play-button.js)),
   the reveal button and the tour dialogs’ buttons

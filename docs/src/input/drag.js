@@ -3,8 +3,10 @@
  * Reports an element's drags and two-finger pinches, with the slop that
  * tells a press from a drag for each kind of pointer. Ported from
  * pureland-simulator's src/input/drag.js, without its claimed presses and
- * with the pinch and the modified drag added.
+ * with the pinch and the modified drags added.
  */
+
+import { IS_APPLE_PLATFORM } from "./platform.js";
 
 // How far, in CSS pixels, a mouse press may stray from where it went down
 // and still count as a press rather than a drag: a mouse button or a
@@ -16,14 +18,6 @@ export const DRAG_THRESHOLD_PX = 4;
 // a mouse, so a tap allows more. About 1.7 mm on an iPhone 12 Pro's screen;
 // a first guess in pureland-simulator, to tune on a real phone.
 export const TOUCH_DRAG_THRESHOLD_PX = 10;
-
-// Whether the device is Apple's, where the drag's modifier is Cmd, since
-// Ctrl and a press there is a right-click; elsewhere it is Ctrl. Chromium
-// names the platform in `userAgentData`, and the others only in the
-// deprecated `navigator.platform`, which an iPad gives as "MacIntel".
-const IS_APPLE_PLATFORM = /Mac|iPhone|iPad|iPod/.test(
-  navigator.userAgentData?.platform ?? navigator.platform,
-);
 
 /** #### Reports an element's drags and two-finger pinches
  * - A hold starts on a press of the primary pointer's primary button, and
@@ -38,14 +32,17 @@ const IS_APPLE_PLATFORM = /Mac|iPhone|iPad|iPod/.test(
  *   `TOUCH_DRAG_THRESHOLD_PX` for a touch or a pen. Its first move then
  *   reports the whole way from there, so the drag loses nothing, and a
  *   double-click that nudges the pointer moves nothing.
- * - Each move says whether the modifier is held: Cmd on an Apple device,
- *   Ctrl on any other. It is read afresh on every move, so pressing or
- *   letting go of the key mid-drag switches at once.
+ * - Each move says whether the modifier is held, Cmd on an Apple device
+ *   and Ctrl on any other, and whether Shift is held. Both are read afresh
+ *   on every move, so pressing or letting go of a key mid-drag switches at
+ *   once. What each means is the caller's: Shift wins over the modifier.
  * - A second finger, pressed while a touch holds, starts a pinch: from
  *   then until either finger lifts, a move of either reports how much the
- *   gap between them has grown, and the first finger drags nothing. When
- *   the second finger lifts, the first drags on from where it is, with no
- *   jump; when the first lifts, the hold ends. Further fingers are ignored.
+ *   gap between them has grown, and how far their midpoint has moved, so a
+ *   two-finger drag reports beside a pinch, and the first finger drags
+ *   nothing. When the second finger lifts, the first drags on from where it
+ *   is, with no jump; when the first lifts, the hold ends. Further fingers
+ *   are ignored.
  * - Cancels the element's `mousedown` default, so a press or a
  *   double-click on it leaves focus where it was. In Firefox, that also
  *   stops the element's active state
@@ -55,10 +52,12 @@ const IS_APPLE_PLATFORM = /Mac|iPhone|iPad|iPod/.test(
  * @param element The element whose drags and pinches to report.
  * @param handlers The callbacks: `onDrag`, called on each move of a drag
  *   with the change since the last event, right and down, in CSS pixels,
- *   and true if the modifier is held; `onHold`, called when a press starts
- *   a hold; `onPinch`, called on each move of a pinch with the ratio of
- *   the fingers' gap to their gap at the last event, above 1 as they
- *   spread; and `onRelease`, called when the hold ends, however it ends.
+ *   true if the modifier is held, and true if Shift is held; `onHold`,
+ *   called when a press starts a hold; `onPinch`, called on each move of a
+ *   pinch with the ratio of the fingers' gap to their gap at the last
+ *   event, above 1 as they spread, and the change of the fingers' midpoint
+ *   since the last event, right and down, in CSS pixels; and `onRelease`,
+ *   called when the hold ends, however it ends.
  */
 export const connectDrag = (element, handlers) => {
   const { onDrag, onHold, onPinch, onRelease } = handlers;
@@ -73,23 +72,35 @@ export const connectDrag = (element, handlers) => {
 
   // The pinch: the second finger's pointer id, or null while there is no
   // pinch; where each finger is, in CSS pixels, the first's kept current
-  // whatever the drag's slop; and the gap between them at the last event.
+  // whatever the drag's slop; and the gap between them, and the midpoint
+  // between them, at the last event.
   let pinchPointerId = null;
   let pinchGapPx = 0;
+  let pinchMidXPx = 0;
+  let pinchMidYPx = 0;
   let primaryClientX = 0;
   let primaryClientY = 0;
   let secondClientX = 0;
   let secondClientY = 0;
 
-  /** Reports the pinch's change of gap, unless a finger sits on another. */
+  /** #### Reports the pinch's change of gap and of midpoint
+   * - Does nothing while a finger sits on another, which leaves the last
+   *   gap and midpoint as they were.
+   */
   const reportPinch = () => {
     const gapPx = Math.hypot(
       secondClientX - primaryClientX,
       secondClientY - primaryClientY,
     );
     if (gapPx === 0) return;
-    if (pinchGapPx > 0) onPinch(gapPx / pinchGapPx);
+    const midXPx = (primaryClientX + secondClientX) / 2;
+    const midYPx = (primaryClientY + secondClientY) / 2;
+    if (pinchGapPx > 0) {
+      onPinch(gapPx / pinchGapPx, midXPx - pinchMidXPx, midYPx - pinchMidYPx);
+    }
     pinchGapPx = gapPx;
+    pinchMidXPx = midXPx;
+    pinchMidYPx = midYPx;
   };
 
   element.addEventListener("mousedown", (event) => event.preventDefault());
@@ -126,6 +137,8 @@ export const connectDrag = (element, handlers) => {
       secondClientX - primaryClientX,
       secondClientY - primaryClientY,
     );
+    pinchMidXPx = (primaryClientX + secondClientX) / 2;
+    pinchMidYPx = (primaryClientY + secondClientY) / 2;
   });
 
   // The second finger's loss ends the pinch, and the first drags on from
@@ -183,6 +196,7 @@ export const connectDrag = (element, handlers) => {
       deltaXPixels,
       deltaYPixels,
       IS_APPLE_PLATFORM ? event.metaKey : event.ctrlKey,
+      event.shiftKey,
     );
   });
 };

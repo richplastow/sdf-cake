@@ -2,8 +2,10 @@
  * - Finds the buttons index.html holds in the container, by their
  *   `data-walk` attribute, `previous` or `next`, and calls the handler on
  *   each click, which a tap, Enter and Space also fire.
- * - Each button does what its arrow key does: it steps the eaten slider,
- *   and walks to the previous or next cake only from the slider's end.
+ * - The handlers decide what each button does. Next does what the Right
+ *   key does, and Previous steps the eaten slider back and walks to the
+ *   previous cake from the slider's first step, which the plain Left key
+ *   no longer does, since a phone has no other way back.
  * @param container The element holding the buttons, `.controls`.
  * @param handlers `onNext` and `onPrevious`, each called with no
  *   arguments on a click of its button.
