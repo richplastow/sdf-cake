@@ -62,6 +62,19 @@
      on the light page and a near-black on the dark page, set here rather
      than left to the system's `Canvas`, so every device shows the same */
   --page-color: light-dark(#eeeeee, #181818);
+  /* the loading screen's spinner: a ring with one dark quarter, turning */
+  --loading-fade-duration: 1s; /* the background's fade out, once loaded */
+  /* the spinner's and its words' fade out, four times faster */
+  --loading-content-fade-duration: calc(var(--loading-fade-duration) / 4);
+  --loading-gap: 1rem; /* between the spinner and its words */
+  --loading-spinner-size: 3rem; /* its width and height */
+  --loading-spinner-stroke: 0.3rem; /* the ring's thickness */
+  --loading-spinner-track: light-dark(
+    rgb(0 0 0 / 0.15),
+    rgb(255 255 255 / 0.2)
+  );
+  --loading-turn-duration: 900ms; /* one turn */
+  --loading-reduced-turn-duration: 3s; /* one turn, under reduced motion */
 
   color-scheme: light dark;
   font-family: system-ui, sans-serif;
@@ -335,4 +348,73 @@ body {
 
 .caption > p {
   margin: 0;
+}
+
+/*
+ * The loading screen: last in the document, so it paints over the page,
+ * and opaque in the page's colour, so it takes every press and shows
+ * nothing beneath. src/main.js sets `data-loaded` on it once frames come
+ * steadily, which fades its spinner and words out, then its background
+ * four times more slowly, and hides it, its visibility switching only once
+ * the background's fade ends, or `data-failed` where the shader cannot
+ * compile, which swaps the spinner and its words for the apology. The
+ * spinner turns by `transform` alone, which browsers animate off the main
+ * thread.
+ */
+.loading {
+  position: fixed;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--loading-gap);
+  padding: var(--dialog-gutter);
+  background-color: var(--page-color);
+  color: CanvasText;
+  text-align: center;
+}
+
+.loading[data-loaded] {
+  background-color: transparent;
+  pointer-events: none; /* the cake takes presses as it fades in */
+  visibility: hidden;
+  transition:
+    background-color var(--loading-fade-duration),
+    visibility 0s var(--loading-fade-duration);
+}
+
+.loading[data-loaded] > * {
+  opacity: 0;
+  transition: opacity var(--loading-content-fade-duration);
+}
+
+.loading > p {
+  margin: 0;
+}
+
+.loading-spinner {
+  width: var(--loading-spinner-size);
+  height: var(--loading-spinner-size);
+  border: var(--loading-spinner-stroke) solid var(--loading-spinner-track);
+  border-top-color: CanvasText;
+  border-radius: 50%;
+  animation: loading-turn var(--loading-turn-duration) linear infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .loading-spinner {
+    animation-duration: var(--loading-reduced-turn-duration);
+  }
+}
+
+@keyframes loading-turn {
+  to {
+    transform: rotate(1turn);
+  }
+}
+
+.loading:not([data-failed]) > [data-loading="failed"],
+.loading[data-failed] > :not([data-loading="failed"]) {
+  display: none;
 }

@@ -297,26 +297,38 @@ export const raymarchFragmentShader = /* glsl */ `
     return 0.25 * (1.0 + share) * (1.0 + share) * (2.0 - share);
   }
 
-  // Marches the ray from the start distance until it hits the cake, runs
-  // out of steps or passes the end distance, where it leaves the bound,
-  // stepping IRREGULARITY_STEP_FACTOR of the distance while any layer or
-  // the plate has an irregularity, and that over 1 + WONKY_GRADIENT x
-  // wonky.
-  Hit march(
-    vec3 origin,
-    vec3 direction,
-    float startMeters,
-    float endMeters
-  ) {
-    Hit hit = Hit(startMeters, 0.0, false);
+  // The step factor of the march from the camera, unitless:
+  // IRREGULARITY_STEP_FACTOR while any layer or the plate has an
+  // irregularity, and that over 1 + WONKY_GRADIENT x wonky.
+  float marchStepFactor() {
     float stepFactor = 1.0;
     for (int slot = 0; slot < LAYER_SLOTS; slot++) {
       if (layerCrumbs[slot].w > 0.0) stepFactor = IRREGULARITY_STEP_FACTOR;
     }
     if (plateCrumb.w > 0.0) stepFactor = IRREGULARITY_STEP_FACTOR;
-    stepFactor /= 1.0 + WONKY_GRADIENT * wonky;
-    for (int i = 0; i < MAX_MARCH_STEPS; i++) {
-      vec2 field = cakeField(origin + direction * hit.distanceMeters);
+    return stepFactor / (1.0 + WONKY_GRADIENT * wonky);
+  }
+
+  // Marches the ray from the start distance until it hits the cake, runs
+  // out of steps or passes the end distance, stepping the step factor
+  // times the field, with what is hidden left out, as cakeFieldOf() reads
+  // the field. Both of main()'s passes march through its one call site.
+  Hit march(
+    vec3 origin,
+    vec3 direction,
+    float startMeters,
+    float endMeters,
+    int hidden,
+    float stepFactor,
+    int maxSteps
+  ) {
+    Hit hit = Hit(startMeters, 0.0, false);
+    for (int i = 0; i < maxSteps; i++) {
+      vec2 field = cakeFieldOf(
+        origin + direction * hit.distanceMeters,
+        hidden,
+        false
+      );
       if (field.x < SURFACE_EPSILON_METERS) {
         hit.materialId = field.y;
         hit.isHit = true;
@@ -331,16 +343,20 @@ export const raymarchFragmentShader = /* glsl */ `
   // The surface's unit normal at p, from four field reads at the corners
   // of a tetrahedron: iq's technique,
   // https://iquilezles.org/articles/normalsSDF/. With what is hidden left
-  // out, as cakeFieldOf() reads the field.
+  // out, as cakeFieldOf() reads the field. The loop starts at a zero the
+  // compiler cannot prove, as decorationCount is never negative, so it
+  // cannot unroll the loop and inline the field four times, which crashes
+  // some WebGL shader compilers (the same article, "An important
+  // implementation detail"). Corner i is (1,-1,-1), (-1,-1,1), (-1,1,-1),
+  // then (1,1,1).
   vec3 normalAt(vec3 p, int hidden) {
-    const vec2 k = vec2(1.0, -1.0);
     const float e = NORMAL_EPSILON_METERS;
-    return normalize(
-      k.xyy * cakeFieldOf(p + k.xyy * e, hidden, false).x +
-      k.yyx * cakeFieldOf(p + k.yyx * e, hidden, false).x +
-      k.yxy * cakeFieldOf(p + k.yxy * e, hidden, false).x +
-      k.xxx * cakeFieldOf(p + k.xxx * e, hidden, false).x
-    );
+    vec3 sum = vec3(0.0);
+    for (int i = min(decorationCount, 0); i < 4; i++) {
+      vec3 k = 2.0 * vec3(((i + 3) >> 1) & 1, (i >> 1) & 1, i & 1) - 1.0;
+      sum += k * cakeFieldOf(p + k * e, hidden, false).x;
+    }
+    return normalize(sum);
   }
 
   // The eaten cut as a term to take the max() of with a layer's distance,
@@ -701,60 +717,36 @@ export const raymarchFragmentShader = /* glsl */ `
 
   // The light leaving a translucent part, the topping, a layer or a
   // decoration, towards the viewer. It takes the part's own shading, the
-  // ray's unit direction, the hit's unit normal and point, the part's
-  // colour, its thickness and its reach, in metres, its translucency, 0
-  // to 1, and what cakeFieldOf() hides beneath it. The ray is refracted
-  // into the part by GLAZE_IOR and marched, with the part hidden, to the
-  // part beneath, which is shaded as any hit and absorbed by Beer–Lambert
-  // over the path, T = exp(-sigma * length),
+  // light leaving the part beneath it, the ray's unit direction, the hit's
+  // unit normal, the part's colour, its thickness and the refracted path's
+  // length through it, in metres, and its translucency, 0 to 1. main()'s
+  // second pass refracts the ray into the part by GLAZE_IOR and marches
+  // it, with the part hidden, to the part beneath, which is shaded as any
+  // hit and absorbed here by Beer–Lambert over the path,
+  // T = exp(-sigma * length),
   // https://en.wikipedia.org/wiki/Beer%E2%80%93Lambert_law. Sigma, per
   // metre and per channel, makes the colour its transmittance through one
   // thickness, scaled by 1 - translucency, so 0 absorbs as the colour and
   // 1 not at all: sigma = -ln(colour) / thickness * (1 - tr). The part
   // beneath is weighted by 1 - Fresnel, Three.js's F_Schlick() with
   // GLAZE_F0, and the part's own diffuse by 1 - translucency; its specular
-  // stays whole. A march that meets nothing within
-  // GLAZE_MAX_DISTANCE_PER_THICKNESS reaches shades the part opaque. The
-  // light reaching the part beneath is not absorbed, and a path that
-  // leaves the part, past a drip's edge, counts as inside it.
+  // stays whole. The light reaching the part beneath is not absorbed, and
+  // a path that leaves the part, past a drip's edge, counts as inside it.
   vec3 throughTranslucent(
     ReflectedLight surface,
+    vec3 beneathLight,
     vec3 direction,
     vec3 normal,
-    vec3 point,
     vec3 partColor,
     float thicknessMeters,
-    float reachMeters,
-    float translucency,
-    int hidden
+    float pathMeters,
+    float translucency
   ) {
-    vec3 refracted = refract(direction, normal, 1.0 / GLAZE_IOR);
     float thickness = max(thicknessMeters, SURFACE_EPSILON_METERS);
-    float endMeters = GLAZE_MAX_DISTANCE_PER_THICKNESS *
-      max(reachMeters, SURFACE_EPSILON_METERS);
-    float t = 0.0;
-    vec2 field = vec2(NO_SURFACE_METERS, 0.0);
-    for (int i = 0; i < GLAZE_MARCH_STEPS; i++) {
-      field = cakeFieldOf(point + refracted * t, hidden, false);
-      if (field.x < SURFACE_EPSILON_METERS || t > endMeters) break;
-      t += field.x;
-    }
-    if (field.x >= SURFACE_EPSILON_METERS || t > endMeters) {
-      return totalOf(surface);
-    }
-
-    vec3 beneathPoint = point + refracted * t;
-    vec3 beneathLight = totalOf(shadeAt(
-      field.y,
-      normalAt(beneathPoint, hidden),
-      beneathPoint,
-      -refracted,
-      hidden
-    ));
     vec3 absorptionPerMeter =
       -log(max(partColor, vec3(GLAZE_MIN_TRANSMITTANCE))) / thickness *
       (1.0 - translucency);
-    vec3 transmittance = exp(-absorptionPerMeter * t);
+    vec3 transmittance = exp(-absorptionPerMeter * pathMeters);
     float fresnel = F_Schlick(
       GLAZE_F0,
       1.0,
@@ -776,85 +768,121 @@ export const raymarchFragmentShader = /* glsl */ `
     // it marches only from its entry to just past its exit.
     vec2 spanMeters = boundSpan(rayDirection, 0.0, rayOrigin);
     if (spanMeters.y < 0.0) discard;
-    Hit hit = march(rayOrigin, rayDirection, spanMeters.x, spanMeters.y);
-    if (!hit.isHit) discard;
 
-    vec3 hitPoint = rayOrigin + rayDirection * hit.distanceMeters;
-
-    // A flame emits its own light, after the lights as Three.js adds
-    // totalEmissiveRadiance, and is neither shaded nor reads a normal.
-    if (hit.materialId > MATERIAL_FLAME_FIRST - 0.5) {
-      gl_FragColor = vec4(flameRadianceAt(hit.materialId, hitPoint), 1.0);
-      #include <tonemapping_fragment>
-      #include <colorspace_fragment>
-      return;
-    }
-
-    vec3 hitNormal = normalAt(hitPoint, HIDE_NONE);
-    ReflectedLight reflectedLight = shadeAt(
-      hit.materialId,
-      hitNormal,
-      hitPoint,
-      -rayDirection,
-      HIDE_NONE
-    );
-
-    // Only a hit on a translucent topping, its own id alone, never a
-    // decoration's above it, on a translucent layer or on a translucent
-    // slot's decoration pays for the march beneath it.
-    vec3 outgoingLight = totalOf(reflectedLight);
-    if (
-      abs(hit.materialId - MATERIAL_TOPPING) < 0.5 &&
-      toppingTranslucency > 0.0
-    ) {
-      outgoingLight = throughTranslucent(
-        reflectedLight,
-        rayDirection,
-        hitNormal,
-        hitPoint,
-        toppingColor,
-        toppingThicknessMeters,
-        toppingThicknessMeters + toppingPileMeters,
-        toppingTranslucency,
-        HIDE_TOPPING
+    // Two passes, so the march, the normal and the shading each have one
+    // call site: a driver inlines a function at every call, and a copy of
+    // each per pass makes a shader slow to compile, or one that crashes
+    // some mobile compilers. Pass 0 marches from the camera and shades the
+    // hit. Pass 1 runs only beneath a translucent part: it marches the
+    // refracted ray, with the part hidden, at most
+    // GLAZE_MAX_DISTANCE_PER_THICKNESS reaches, and shades the part
+    // beneath; where it meets nothing, the part shades opaque. The loop
+    // starts at a zero the compiler cannot prove, as in normalAt(), so it
+    // is never unrolled.
+    vec3 origin = rayOrigin;
+    vec3 direction = rayDirection;
+    float startMeters = spanMeters.x;
+    float endMeters = spanMeters.y;
+    int hidden = HIDE_NONE;
+    float stepFactor = marchStepFactor();
+    int maxSteps = MAX_MARCH_STEPS;
+    ReflectedLight surface =
+      ReflectedLight(vec3(0.0), vec3(0.0), vec3(0.0), vec3(0.0));
+    vec3 surfaceNormal = vec3(0.0);
+    vec3 partColor = vec3(0.0);
+    float thicknessMeters = 0.0;
+    float translucency = 0.0;
+    vec3 outgoingLight = vec3(0.0);
+    for (int pass = min(decorationCount, 0); pass < 2; pass++) {
+      Hit hit = march(
+        origin,
+        direction,
+        startMeters,
+        endMeters,
+        hidden,
+        stepFactor,
+        maxSteps
       );
-    } else if (hit.materialId < MATERIAL_PLATE - 0.5) {
-      int slot = int(hit.materialId + 0.5);
-      if (layerFinishes[slot].z > 0.0) {
-        outgoingLight = throughTranslucent(
-          reflectedLight,
-          rayDirection,
-          hitNormal,
-          hitPoint,
-          layerColors[slot],
-          layerShapes[slot].y,
-          layerShapes[slot].y,
-          layerFinishes[slot].z,
-          slot
-        );
+      if (!hit.isHit) {
+        if (pass == 0) discard;
+        break;
       }
-    } else if (
-      hit.materialId > MATERIAL_SLOT_FIRST - 0.5 &&
-      hit.materialId < MATERIAL_SPRINKLE - 0.5
-    ) {
-      int slot = int(hit.materialId - MATERIAL_SLOT_FIRST + 0.5);
-      int kind = int(decorationKinds[slot].x + 0.5);
-      float translucency = DECORATION_TRANSLUCENCIES[kind];
-      if (translucency > 0.0) {
-        float sizeMeters = 2.0 * DECORATION_HALF_HEIGHTS_METERS[kind] *
+      vec3 point = origin + direction * hit.distanceMeters;
+
+      // A flame emits its own light, after the lights as Three.js adds
+      // totalEmissiveRadiance, and is neither shaded nor reads a normal.
+      if (pass == 0 && hit.materialId > MATERIAL_FLAME_FIRST - 0.5) {
+        gl_FragColor = vec4(flameRadianceAt(hit.materialId, point), 1.0);
+        #include <tonemapping_fragment>
+        #include <colorspace_fragment>
+        return;
+      }
+
+      vec3 normal = normalAt(point, hidden);
+      ReflectedLight light = shadeAt(
+        hit.materialId,
+        normal,
+        point,
+        -direction,
+        hidden
+      );
+      if (pass == 1) {
+        outgoingLight = throughTranslucent(
+          surface,
+          totalOf(light),
+          rayDirection,
+          surfaceNormal,
+          partColor,
+          thicknessMeters,
+          hit.distanceMeters,
+          translucency
+        );
+        break;
+      }
+      surface = light;
+      surfaceNormal = normal;
+      outgoingLight = totalOf(light);
+
+      // Only a hit on a translucent topping, its own id alone, never a
+      // decoration's above it, on a translucent layer or on a translucent
+      // slot's decoration runs the second pass.
+      float reachMeters = 0.0;
+      int partHidden = HIDE_NONE;
+      if (abs(hit.materialId - MATERIAL_TOPPING) < 0.5) {
+        translucency = toppingTranslucency;
+        partColor = toppingColor;
+        thicknessMeters = toppingThicknessMeters;
+        reachMeters = toppingThicknessMeters + toppingPileMeters;
+        partHidden = HIDE_TOPPING;
+      } else if (hit.materialId < MATERIAL_PLATE - 0.5) {
+        int slot = int(hit.materialId + 0.5);
+        translucency = layerFinishes[slot].z;
+        partColor = layerColors[slot];
+        thicknessMeters = layerShapes[slot].y;
+        reachMeters = layerShapes[slot].y;
+        partHidden = slot;
+      } else if (
+        hit.materialId > MATERIAL_SLOT_FIRST - 0.5 &&
+        hit.materialId < MATERIAL_SPRINKLE - 0.5
+      ) {
+        int slot = int(hit.materialId - MATERIAL_SLOT_FIRST + 0.5);
+        int kind = int(decorationKinds[slot].x + 0.5);
+        translucency = DECORATION_TRANSLUCENCIES[kind];
+        partColor = decorationLooks[slot].rgb;
+        thicknessMeters = 2.0 * DECORATION_HALF_HEIGHTS_METERS[kind] *
           decorationPlacements[slot].w;
-        outgoingLight = throughTranslucent(
-          reflectedLight,
-          rayDirection,
-          hitNormal,
-          hitPoint,
-          decorationLooks[slot].rgb,
-          sizeMeters,
-          sizeMeters,
-          translucency,
-          HIDE_DECORATION_FIRST + slot
-        );
+        reachMeters = thicknessMeters;
+        partHidden = HIDE_DECORATION_FIRST + slot;
       }
+      if (translucency <= 0.0) break;
+      origin = point;
+      direction = refract(rayDirection, normal, 1.0 / GLAZE_IOR);
+      startMeters = 0.0;
+      endMeters = GLAZE_MAX_DISTANCE_PER_THICKNESS *
+        max(reachMeters, SURFACE_EPSILON_METERS);
+      hidden = partHidden;
+      stepFactor = 1.0; // the glaze's march has always stepped the field
+      maxSteps = GLAZE_MARCH_STEPS;
     }
     gl_FragColor = vec4(outgoingLight, 1.0);
     #include <tonemapping_fragment>

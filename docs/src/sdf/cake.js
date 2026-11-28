@@ -30,20 +30,20 @@ const scratchColor = new Color();
  *   chunks itself.
  * - Reads the uniforms createCakeUniforms() declares, so a change to any
  *   of them reshapes or recolours the cake with no new shader.
- * - cakeField() returns the distance in metres, negative inside the cake,
- *   and the id of the material at the nearest surface: a layer's slot, 0
- *   to 5, the plate's 7, the topping's 8 or a decoration's, 16 and up,
- *   which the other functions map to the surface's albedo, roughness and
- *   metalness. A layer's albedo and roughness are an inclusion's, ids 50
- *   to 53, where the point hit lies in one; so is a stone plate's, where
- *   its grit speckles the surface.
- * - cakeFieldOf() returns the same with the topping, a translucent
- *   layer or a translucent decoration hidden, as `HIDE_*` and a slot name
- *   them, so a ray refracted into a translucent part can march to the
- *   part beneath; the other decorations are always drawn, so one embedded
- *   in a translucent topping shows through it. For a shadow ray, it reads
- *   the layers and the plate without their holes, the candles without
- *   their flames and the decorations without their slab's shortcut.
+ * - cakeFieldOf() returns the distance in metres, negative inside the
+ *   cake, and the id of the material at the nearest surface: a layer's
+ *   slot, 0 to 5, the plate's 7, the topping's 8 or a decoration's, 16
+ *   and up, which the other functions map to the surface's albedo,
+ *   roughness and metalness. A layer's albedo and roughness are an
+ *   inclusion's, ids 50 to 53, where the point hit lies in one; so is a
+ *   stone plate's, where its grit speckles the surface. It leaves out what
+ *   is hidden, nothing for `HIDE_NONE`, or the topping, a translucent layer
+ *   or a translucent decoration, as `HIDE_*` and a slot name them, so a
+ *   ray refracted into a translucent part can march to the part beneath;
+ *   the other decorations are always drawn, so one embedded in a
+ *   translucent topping shows through it. For a shadow ray, it reads the
+ *   layers and the plate without their holes, the candles without their
+ *   flames and the decorations without their slab's shortcut.
  * - The cake's `wonky` shapes its layers, as src/sdf/layers.js sets out,
  *   lays the topping over the wonky top, and tears the eaten cut by
  *   eatenTearAt(); the plate stays round, though its irregularity and
@@ -365,12 +365,6 @@ export const cakeChunk = /* glsl */ `
       plate = plateField(p, q, isShadowRay);
     }
     return plate.x < cake.x ? plate : cake;
-  }
-
-  // The field at p with nothing hidden: cakeFieldOf()'s, as every march
-  // but the one beneath a translucent part reads it.
-  vec2 cakeField(vec3 p) {
-    return cakeFieldOf(p, HIDE_NONE, false);
   }
 
   // A layer, the topping and a decoration are never metals; the plate may

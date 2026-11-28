@@ -43,7 +43,11 @@ import {
   snapRevealStop,
 } from "./cake/reveal.js";
 import { eatenAngleForStep, stepCountOf } from "./cake/slice.js";
-import { distanceToFitSphere, fitSphereOfBounds } from "./camera/fit.js";
+import {
+  cakeRaiseOf,
+  distanceToFitSphere,
+  fitSphereOfBounds,
+} from "./camera/fit.js";
 import { connectDrag } from "./input/drag.js";
 import {
   startViewReset,
@@ -112,6 +116,17 @@ import { connectPrompt } from "./ui/prompt.js";
 import { connectSliders } from "./ui/sliders.js";
 
 const CAMERA_ELEVATION_RADIANS = MathUtils.degToRad(22); // above the table
+// How far up the view the cake sits, as a share of the view's height,
+// unitless, to leave the caption and the toolbar below it more room: less
+// on a guess page, which has no caption. cakeRaiseOf() caps it where the
+// view has no room above the cake.
+const CAKE_RAISE_SHARE = 0.1;
+const GUESS_CAKE_RAISE_SHARE = 0.05;
+// The longest frame, in seconds, that counts as the GPU keeping up: the
+// loading screen fades only once a frame after the first comes this soon,
+// as some GPUs stall for seconds on the first draw, which would otherwise
+// use up the fade unseen.
+const LOADING_STEADY_FRAME_SECONDS = 0.25;
 const CAMERA_FAR_METERS = 10;
 const CAMERA_FOV_DEGREES = 35; // vertical; Three.js takes degrees
 const CAMERA_NEAR_METERS = 0.01;
@@ -208,6 +223,59 @@ darkScheme.addEventListener("change", (event) => {
   isLightScheme = !event.matches;
 });
 setLightsForColorScheme(lights, colorSchemeBlend, quad.material.uniforms);
+
+/** #### Compiles the shader before the first frame, and logs its budget
+ * - Waits for the compile and link through Three.js's compileAsync(),
+ *   which polls without blocking the page where the browser offers
+ *   KHR_parallel_shader_compile, so the loading screen's spinner turns.
+ * - Logs the fragment uniform vectors the program uses beside the
+ *   device's limit, and the time the compile and link took, in
+ *   milliseconds, with `console.warn()` when the count is over. Where the
+ *   program failed to link, Three.js has logged its own error and nothing
+ *   can be listed, so it logs nothing.
+ * @returns Whether the program linked.
+ */
+const compileShader = async () => {
+  const startMs = performance.now();
+  await renderer.compileAsync(scene, camera);
+  const gl = renderer.getContext();
+  const { program } = renderer.info.programs[0];
+  // Reading the link status waits for any link still under way.
+  if (!gl.getProgramParameter(program, gl.LINK_STATUS)) return false;
+  const compileMs = Math.round(performance.now() - startMs);
+  const uniforms = [];
+  const count = gl.getProgramParameter(program, gl.ACTIVE_UNIFORMS);
+  for (let index = 0; index < count; index++) {
+    uniforms.push(gl.getActiveUniform(program, index));
+  }
+  const vectors = uniformVectorsOf(uniforms);
+  const limit = renderer.capabilities.maxFragmentUniforms;
+  const message =
+    `Fragment uniforms: ${vectors} of ${limit} vectors; ` +
+    `compiled and linked in ${compileMs} ms`;
+  if (vectors > limit) console.warn(message);
+  else console.info(message);
+  return true;
+};
+
+/** Swaps the loading screen's spinner for its apology, for good. */
+const showLoadFailure = () => {
+  loading.dataset.failed = "";
+};
+
+// The loading screen covers the page until frames come steadily, and
+// nothing below runs, no listener, dialog or autoplay, until the shader
+// has compiled. A device whose GPU loses the context while compiling, or
+// whose driver fails to link the shader, keeps the screen, with its
+// apology, and never starts the animation loop.
+const loading = document.querySelector(".loading");
+let isLoading = true;
+let isFirstFrameDrawn = false;
+canvas.addEventListener("webglcontextlost", () => {
+  if (isLoading) showLoadFailure();
+});
+const isShaderLinked = await compileShader();
+if (!isShaderLinked) showLoadFailure();
 
 /** #### Resolves a recipe and places its decorations
  * - Placement is deterministic, so a cake always decorates the same way.
@@ -310,6 +378,9 @@ const motion = createCakeMotion(stageCake(RECIPES[cakeIndex]));
 // motion.
 const cameraDistance = createSpring(0);
 const rigHeight = createSpring(0);
+// The cake's raise up the view, as a share of its height, unitless, which
+// springs between a guess page's and the others'.
+const cakeRaise = createSpring(0);
 const sphere = { centerMeters: 0, radiusMeters: 0 };
 let isCameraJumping = true;
 
@@ -609,11 +680,28 @@ const zoomBy = (deltaZoomLog) => {
   zoomView(deltaZoomLog, MAX_ZOOM_LOG, MIN_ZOOM_LOG, view);
 };
 
+/** #### Offsets the camera's view downwards by the cake's raise
+ * - An off-centre frustum, so the cake draws higher while it still turns
+ *   and zooms about its own centre.
+ * - Sets the camera's aspect, and updates its inverse projection, which
+ *   the quad reads by reference. Allocates nothing.
+ * @param width The view's width, in CSS pixels.
+ * @param height The view's height, in CSS pixels.
+ */
+const offsetView = (width, height) => {
+  camera.setViewOffset(
+    width,
+    height,
+    0,
+    cakeRaiseOf(width, height, cakeRaise.value),
+    width,
+    height,
+  );
+};
+
 /** Fits the camera and the renderer to the canvas's size, in CSS pixels. */
 const resize = (width, height) => {
-  camera.aspect = width / height;
-  // Also updates the inverse projection, which the quad reads by reference.
-  camera.updateProjectionMatrix();
+  offsetView(width, height);
   renderer.setPixelRatio(Math.min(window.devicePixelRatio, MAX_PIXEL_RATIO));
   // CSS sizes the canvas, so Three.js must not set its style.
   renderer.setSize(width, height, false);
@@ -733,7 +821,8 @@ window.addEventListener("hashchange", () => {
 /** #### Steps the camera's springs towards the fit of the cake's values
  * - The distance fits the sphere round the bounding cylinders, grown by
  *   `FIT_MARGIN`, to the canvas's aspect; the rig's height is the
- *   sphere's centre.
+ *   sphere's centre; the cake's raise is the page's, and offsets the
+ *   view.
  * - Allocates nothing, so it is safe on the per-frame path.
  * @param deltaSeconds The time elapsed since the last frame, in seconds.
  */
@@ -745,46 +834,29 @@ const stepCameraFit = (deltaSeconds) => {
     FIT_MARGIN * Math.max(sphere.radiusMeters, MIN_FIT_RADIUS_METERS),
   );
   rigHeight.target = sphere.centerMeters;
+  cakeRaise.target =
+    PAGES[pageIndex].kind === "guess"
+      ? GUESS_CAKE_RAISE_SHARE
+      : CAKE_RAISE_SHARE;
   if (isCameraJumping) {
     isCameraJumping = false;
     cameraDistance.value = cameraDistance.target;
     cameraDistance.velocity = 0;
     rigHeight.value = rigHeight.target;
     rigHeight.velocity = 0;
-    return;
+    cakeRaise.value = cakeRaise.target;
+    cakeRaise.velocity = 0;
+  } else {
+    stepSpring(cameraDistance, CAMERA_SPRING, deltaSeconds);
+    stepSpring(rigHeight, CAMERA_SPRING, deltaSeconds);
+    stepSpring(cakeRaise, CAMERA_SPRING, deltaSeconds);
   }
-  stepSpring(cameraDistance, CAMERA_SPRING, deltaSeconds);
-  stepSpring(rigHeight, CAMERA_SPRING, deltaSeconds);
+  offsetView(camera.view.fullWidth, camera.view.fullHeight);
 };
-
-/** #### Logs how many fragment uniform vectors the shader uses, once
- * - Compiles the scene's one program ahead of the first frame, lists its
- *   active uniforms and logs the count beside the device's limit, with
- *   `console.warn()` when it is over. Where the program failed to link,
- *   Three.js has logged its own error and nothing can be listed, so it
- *   logs nothing.
- */
-const logFragmentUniformBudget = () => {
-  renderer.compile(scene, camera);
-  const gl = renderer.getContext();
-  const { program } = renderer.info.programs[0];
-  if (!gl.getProgramParameter(program, gl.LINK_STATUS)) return;
-  const uniforms = [];
-  const count = gl.getProgramParameter(program, gl.ACTIVE_UNIFORMS);
-  for (let index = 0; index < count; index++) {
-    uniforms.push(gl.getActiveUniform(program, index));
-  }
-  const vectors = uniformVectorsOf(uniforms);
-  const limit = renderer.capabilities.maxFragmentUniforms;
-  const message = `Fragment uniforms: ${vectors} of ${limit} vectors`;
-  if (vectors > limit) console.warn(message);
-  else console.info(message);
-};
-logFragmentUniformBudget();
 
 const timer = new Timer();
 timer.connect(document); // no jump after the tab is hidden and shown again
-renderer.setAnimationLoop((timestampMs) => {
+const renderFrame = (timestampMs) => {
   timer.update(timestampMs);
   const deltaSeconds = timer.getDelta();
   const easeStep = deltaSeconds / TURNTABLE_EASE_SECONDS;
@@ -845,4 +917,12 @@ renderer.setAnimationLoop((timestampMs) => {
   stepViewReset(deltaSeconds, viewReset, view);
   placeView();
   renderer.render(scene, camera);
-});
+  if (isLoading) {
+    if (isFirstFrameDrawn && deltaSeconds < LOADING_STEADY_FRAME_SECONDS) {
+      isLoading = false;
+      loading.dataset.loaded = "";
+    }
+    isFirstFrameDrawn = true;
+  }
+};
+if (isShaderLinked) renderer.setAnimationLoop(renderFrame);

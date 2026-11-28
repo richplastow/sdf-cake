@@ -18,7 +18,7 @@ type: plan
   measured on a GPU:
   - **Metal plates:** there is no reflection march. Each metal-plate
     pixel's bump normal calls plateHeightAt() 4 times
-    (`docs/src/raymarch/fragment.js:434-438`), each running the dents and
+    (`docs/src/raymarch/fragment.js:450-454`), each running the dents and
     the scratches, and the roughness then runs the scratches and the
     patina again, and the colour the patina once more: the scratches 5
     times a pixel and the patina twice.
@@ -81,7 +81,7 @@ type: plan
 - Changes `docs/src/sdf/cake.js` (the uniform, its write, and the loops
   in cakeFieldOf()), `docs/src/sdf/layers.js` (the loops in
   layerStackTopOffsetAt(), layerFrameAt() and layersField()) and
-  `docs/src/raymarch/fragment.js` (the step-factor loop in march())
+  `docs/src/raymarch/fragment.js` (the step-factor loop in marchStepFactor())
   (Decision 1).
 - It should break every loop over `LAYER_SLOTS` at `layerCount` (Agent
   QA 1).
