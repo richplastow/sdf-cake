@@ -26,7 +26,7 @@ type: plan
   and `toneMappingExposure` 7), against r187's `lights_pars_begin`. After
   this plan, layers 51, decorations 71 and the rest 44 make 166, so about
   195 with Three.js's, 29 under the limit.
-- Feeds [Plan 22](../todo/22-frame-cost.md), which cuts the frame cost with the
+- Feeds [Plan 22](./22-frame-cost.md), which cuts the frame cost with the
   same look and relies on this plan's six layer slots.
 
 ## Decisions

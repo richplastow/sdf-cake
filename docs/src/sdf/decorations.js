@@ -115,12 +115,17 @@ export const decorationsChunk = /* glsl */ `
   // How far a scattered item may sit from its cell's centre, as a fraction
   // of the cell along each axis, unitless.
   const float SCATTER_JITTER = 0.4;
-  // How far, in cells, any item in a cell outside the 2 x 2 checked lies
-  // from the point, before its reach: the point lies at least half a cell
-  // inside the checked block, and an item at least 0.5 - SCATTER_JITTER
-  // of a cell inside its own. The field is clamped to it, so the 2 x 2
-  // check never overestimates and needs no step factor.
-  const float SCATTER_UNCHECKED_CELLS = 1.0 - SCATTER_JITTER;
+  // How far, in cells, any item in a cell outside the 3 x 3 checked lies
+  // from the point, before its reach: the point lies in the block's
+  // centre cell, so at least 1 cell inside the block, and an item at least
+  // 0.5 - SCATTER_JITTER of a cell inside its own. The field is clamped to
+  // it, so the 3 x 3 check never overestimates and needs no step factor.
+  const float SCATTER_UNCHECKED_CELLS = 1.5 - SCATTER_JITTER;
+  // The same for a shadow ray's 2 x 2 checked, in cells: the point lies at
+  // least half a cell inside the block. A shadow ray keeps this smaller
+  // bound, as its share, h / (SHADOW_LIGHT_SIZE * t), reads the field as a
+  // near miss, so a larger bound or longer steps would change a penumbra.
+  const float SCATTER_SHADOW_UNCHECKED_CELLS = 1.0 - SCATTER_JITTER;
   const int SPRINKLE_COLOR_COUNT = ${SPRINKLE_PALETTE.length};
   const int SPRINKLE_KIND = ${kindNamed("sprinkle").id};
 
@@ -159,7 +164,9 @@ export const decorationsChunk = /* glsl */ `
   // metres, y its colour's draw, 0 to 1. The grid's cells are
   // scatterCellMeters square in x and z, each holding one item jittered by
   // up to SCATTER_JITTER of a cell, and the cell p lies in and its nearest
-  // neighbours on each axis are checked, four cells. An item is drawn
+  // neighbours on each axis are checked: for a ray from the camera the 3 x 3
+  // block of cells centred on the point's own, for a shadow ray the 2 x 2
+  // block nearest the point, four cells. An item is drawn
   // only where it lies wholly within the cap's flat, where
   // toppingSurfaceHeight() is exact. Its rotation is the yaw about Y after
   // the tilts about X and then Z, as src/cake/place.js builds a slot's, so
@@ -171,7 +178,7 @@ export const decorationsChunk = /* glsl */ `
   // scale 0, when it is not drawn. stepItem() in src/motion/cake-motion.js
   // moves a slot's item by the same curves. Each item stands on the wonky
   // top, raised by layerStackTopOffsetAt() at its centre.
-  vec2 scatterNearest(vec3 p) {
+  vec2 scatterNearest(vec3 p, bool isShadowRay) {
     int kind = int(scatterKind + 0.5);
     float cell = scatterCellMeters;
     float capRadius = toppingCapRadius();
@@ -181,17 +188,24 @@ export const decorationsChunk = /* glsl */ `
     float reach = DECORATION_REACHES_METERS[kind] * greatestScale;
 
     // Every item lies within the flat's radius of the axis, and every item
-    // in an unchecked cell lies SCATTER_UNCHECKED_CELLS of a cell away.
+    // in an unchecked cell lies that bound of a cell away.
     float outside = length(p.xz) - flatRadius;
-    float unchecked = SCATTER_UNCHECKED_CELLS * cell - reach;
+    float uncheckedCells = isShadowRay
+      ? SCATTER_SHADOW_UNCHECKED_CELLS
+      : SCATTER_UNCHECKED_CELLS;
+    float unchecked = uncheckedCells * cell - reach;
     if (outside >= unchecked) return vec2(outside, 0.0);
 
     vec2 inCells = p.xz / cell;
     vec2 base = floor(inCells);
     vec2 side = 2.0 * step(0.5, inCells - base) - 1.0;
     vec2 nearest = vec2(unchecked, 0.0);
-    for (int i = 0; i < 4; i++) {
-      vec2 id = base + vec2(float(i & 1), float(i >> 1)) * side;
+    for (int i = 0; i < 9; i++) {
+      // A shadow ray stops after its 2 x 2 block.
+      if (isShadowRay && i >= 4) break;
+      vec2 id = isShadowRay
+        ? base + vec2(float(i & 1), float(i >> 1)) * side
+        : base + vec2(float(i % 3 - 1), float(i / 3 - 1));
       uvec2 key = uvec2(id + SCATTER_CELL_SHIFT);
       uint hash = lowbias32(key.x + lowbias32(key.y));
       vec2 jitter = vec2(unitOfHash(hash), unitOfHash(nextHash(hash)));
@@ -390,7 +404,7 @@ export const decorationsChunk = /* glsl */ `
     }
 
     if (scatterKind > 0.5 && scatterScale > 0.0) {
-      float d = scatterNearest(p).x;
+      float d = scatterNearest(p, isShadowRay).x;
       if (d < nearest.x) {
         float material = int(scatterKind + 0.5) == SPRINKLE_KIND
           ? MATERIAL_SPRINKLE
@@ -413,7 +427,7 @@ export const decorationsChunk = /* glsl */ `
     }
     if (materialId < MATERIAL_FLAKE - 0.5) {
       int index = int(
-        scatterNearest(point).y * float(SPRINKLE_COLOR_COUNT)
+        scatterNearest(point, false).y * float(SPRINKLE_COLOR_COUNT)
       );
       return SPRINKLE_COLORS[min(index, SPRINKLE_COLOR_COUNT - 1)];
     }

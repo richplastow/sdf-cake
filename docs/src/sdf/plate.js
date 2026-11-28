@@ -167,6 +167,11 @@ const SPONGE_PIT_NOISE_LOW = 0.6;
  *   there are and how small their clumps, and adds faint patina wisps.
  *   Each reads a 3 by 3 neighbourhood of cells, as a long stroke or a wide
  *   dent reaches no further than the next cell.
+ * - plateWearAt() gives a worn metal's patina, scratch and bump height at
+ *   a point in one read, for the caller to hand to plateAlbedoAt() and
+ *   plateRoughnessAt() and to bend the normal from, so a pixel works each
+ *   noise out once. plateHeightAt() still gives the height at any point,
+ *   for the bump's neighbouring reads.
  * - plateBoundDistance() is a cheap lower bound on the plate's distance,
  *   so the cake's field can skip the plate where it cannot be the nearest
  *   part.
@@ -564,12 +569,37 @@ export const plateChunk = /* glsl */ `
     return dent;
   }
 
+  // The height of the worn metal's bumps at p, in metres, down: its dents,
+  // its scratches and its sponge pits. It takes the scratch strength at p
+  // and the plate's surface there, which the caller has already read.
+  float plateHeightFrom(vec3 p, float scratch, vec2 surface) {
+    float pit = plateCrumb.x <= 0.0 ? 0.0 : smoothstep(
+      SPONGE_PIT_NOISE_LOW,
+      1.0,
+      valueNoise(p, plateCrumb.y)
+    );
+    return -DENT_DEPTH_METERS * dentAt(surface) -
+      SCRATCH_DEPTH_METERS * scratch -
+      SPONGE_DEPTH_METERS * plateCrumb.x * pit;
+  }
+
+  // The worn metal's wear at the point hit, worked out once for the
+  // pixel: x the patina's share, 0 to 1, y the scratch strength, 0 to 1,
+  // and z the bump's height, in metres, as plateHeightAt() gives it. Only
+  // for a worn metal: the caller gives every other pixel vec3(0.0).
+  vec3 plateWearAt(vec3 p) {
+    vec2 surface = plateSurfaceAt(p);
+    float scratch = scratchAt(surface);
+    return vec3(patinaAt(p), scratch, plateHeightFrom(p, scratch, surface));
+  }
+
   // The plate's albedo at the point hit, in linear space: its colour,
   // varied by its texture. The stone's mottle moves its luminance; the
   // earthenware's mixes it towards its accent colour. Grit speckles take
   // their own colour on the stone, and EARTHENWARE_SPECKLE_COLOR on the
-  // earthenware.
-  vec3 plateAlbedoAt(vec3 p) {
+  // earthenware. A worn metal's patina comes from plateWear, as
+  // plateWearAt() gives it.
+  vec3 plateAlbedoAt(vec3 p, vec3 plateWear) {
     if (isPlateStoneLike()) {
       float speckle = inclusionAt(p, plateCrumb.z, plateInclusionWeights);
       if (speckle > 0.0) {
@@ -592,20 +622,22 @@ export const plateChunk = /* glsl */ `
       return plateColor * (1.0 + STONE_MOTTLE * (2.0 * mottle - 1.0));
     }
     if (isPlateTexture(PLATE_TEXTURE_WORN_METAL)) {
-      return mix(plateColor, plateAccentColor, patinaAt(p));
+      return mix(plateColor, plateAccentColor, plateWear.x);
     }
     return plateColor;
   }
 
-  // The plate's roughness at the point hit, varied by its texture.
-  float plateRoughnessAt(vec3 p) {
+  // The plate's roughness at the point hit, varied by its texture. A worn
+  // metal's patina and scratches come from plateWear, as plateWearAt()
+  // gives it.
+  float plateRoughnessAt(vec3 p, vec3 plateWear) {
     if (isPlateStoneLike()) {
       float speckle = inclusionAt(p, plateCrumb.z, plateInclusionWeights);
       return speckle > 0.0 ? inclusionRoughnessOf(speckle) : plateRoughness;
     }
     if (isPlateTexture(PLATE_TEXTURE_WORN_METAL)) {
-      float worn = plateRoughness + PATINA_ROUGHNESS * patinaAt(p);
-      return mix(worn, SCRATCH_ROUGHNESS, scratchAt(plateSurfaceAt(p)));
+      float worn = plateRoughness + PATINA_ROUGHNESS * plateWear.x;
+      return mix(worn, SCRATCH_ROUGHNESS, plateWear.y);
     }
     return plateRoughness;
   }
@@ -617,14 +649,7 @@ export const plateChunk = /* glsl */ `
   float plateHeightAt(vec3 p) {
     if (isPlateTexture(PLATE_TEXTURE_WORN_METAL)) {
       vec2 surface = plateSurfaceAt(p);
-      float pit = plateCrumb.x <= 0.0 ? 0.0 : smoothstep(
-        SPONGE_PIT_NOISE_LOW,
-        1.0,
-        valueNoise(p, plateCrumb.y)
-      );
-      return -DENT_DEPTH_METERS * dentAt(surface) -
-        SCRATCH_DEPTH_METERS * scratchAt(surface) -
-        SPONGE_DEPTH_METERS * plateCrumb.x * pit;
+      return plateHeightFrom(p, scratchAt(surface), surface);
     }
     return 0.0;
   }

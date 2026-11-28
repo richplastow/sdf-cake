@@ -69,6 +69,11 @@ import { uniformVectorsOf } from "./raymarch/uniform-budget.js";
 import { stepColorSchemeBlend } from "./scene/color-scheme.js";
 import { createLights, setLightsForColorScheme } from "./scene/lights.js";
 import { createRaymarchQuad } from "./scene/quad.js";
+import {
+  createRenderScaleState,
+  START_RENDER_SCALE,
+  stepRenderScale,
+} from "./scene/render-scale.js";
 import { writeCakeUniforms } from "./sdf/cake.js";
 import {
   createAutoplay,
@@ -159,12 +164,17 @@ const TURNTABLE_EASE_SECONDS = 0.3;
 // view. First guesses, to tune by eye.
 const MAX_ZOOM_RATIO = 3;
 const MIN_ZOOM_RATIO = 0.375;
-// Caps GPU cost on high-density screens: the shader runs once per pixel,
-// so the canvas draws one device pixel per CSS pixel and the browser
-// scales it up. At 2, the Black Forest took 24.0 ms a frame on the M4; at
-// 1, it holds the display's 16.7 ms, at the cost of slight steps along the
-// silhouette and the cut's edges on a Retina screen.
-const MAX_PIXEL_RATIO = 1;
+// Whether the render scale adapts to the frame time. When false, it holds
+// at START_RENDER_SCALE, capped at the ceiling, so a frame-time
+// measurement compares like with like.
+const IS_RENDER_SCALE_ADAPTIVE = true;
+// Caps the render scale's ceiling, in drawing-buffer pixels per CSS pixel,
+// on high-density screens: the shader runs once per pixel, so a device
+// pixel ratio of 3 costs over twice the work of 2, for detail the eye
+// barely sees. At 2, the Black Forest took 24.0 ms a frame on the M4,
+// against 16.7 ms at 1: the adaptive render scale climbs towards the
+// ceiling only while frames stay fast.
+const MAX_PIXEL_RATIO = 2;
 
 // The tilt stops where the view looks straight down or straight up the
 // cake's vertical axis. Past either limit, a drag right would carry the
@@ -699,10 +709,21 @@ const offsetView = (width, height) => {
   );
 };
 
+// The render scale's ceiling, in pixels per CSS pixel: the screen's device
+// pixel ratio, capped.
+const renderScaleCeilingNow = () =>
+  Math.min(window.devicePixelRatio, MAX_PIXEL_RATIO);
+const renderScaleState = createRenderScaleState(
+  Math.min(START_RENDER_SCALE, renderScaleCeilingNow()),
+);
+// The render scale the renderer draws at, in pixels per CSS pixel.
+let drawnRenderScale = renderScaleState.scale;
+
 /** Fits the camera and the renderer to the canvas's size, in CSS pixels. */
 const resize = (width, height) => {
   offsetView(width, height);
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio, MAX_PIXEL_RATIO));
+  drawnRenderScale = Math.min(renderScaleState.scale, renderScaleCeilingNow());
+  renderer.setPixelRatio(drawnRenderScale);
   // CSS sizes the canvas, so Three.js must not set its style.
   renderer.setSize(width, height, false);
 };
@@ -916,6 +937,21 @@ const renderFrame = (timestampMs) => {
   stepCameraFit(transitionTimeScale * deltaSeconds);
   stepViewReset(deltaSeconds, viewReset, view);
   placeView();
+  // The render scale follows the frame time once the loading screen has
+  // begun to fade, so the first draw's stall never counts. Setting the
+  // pixel ratio resizes, and so clears, the canvas, so it comes before the
+  // frame is drawn.
+  const renderScaleCeiling = renderScaleCeilingNow();
+  if (!IS_RENDER_SCALE_ADAPTIVE) {
+    renderScaleState.scale = Math.min(START_RENDER_SCALE, renderScaleCeiling);
+  } else if (!isLoading) {
+    stepRenderScale(renderScaleState, renderScaleCeiling, deltaSeconds);
+  }
+  const renderScale = Math.min(renderScaleState.scale, renderScaleCeiling);
+  if (renderScale !== drawnRenderScale) {
+    drawnRenderScale = renderScale;
+    renderer.setPixelRatio(renderScale);
+  }
   renderer.render(scene, camera);
   if (isLoading) {
     if (isFirstFrameDrawn && deltaSeconds < LOADING_STEADY_FRAME_SECONDS) {

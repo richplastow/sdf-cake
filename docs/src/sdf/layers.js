@@ -73,6 +73,9 @@ export const layersChunk = /* glsl */ `
   // Bottom, height, bottom radius and top radius, in metres.
   uniform vec4 layerShapes[${LAYER_SLOTS}];
   uniform vec4 layerWonkies[${LAYER_SLOTS}];
+  // One more than the highest slot of height above 0, so loops over the
+  // slots stop there.
+  uniform int layerCount;
   uniform float wonky; // 0 perfect to 1 wonkiest
   uniform vec3 wonkyPhasesRadians;
   uniform float wonkyRadiusMeters;
@@ -186,6 +189,7 @@ export const layersChunk = /* glsl */ `
     float lumps = wonkyLumpsAt(xz);
     float offset = 0.0;
     for (int slot = 0; slot < LAYER_SLOTS; slot++) {
+      if (slot >= layerCount) break;
       offset += layerTopOffsetAt(xz, lumps, slot);
     }
     return offset;
@@ -354,6 +358,7 @@ export const layersChunk = /* glsl */ `
     vec3 stack
   ) {
     for (int slot = 0; slot < LAYER_SLOTS; slot++) {
+      if (slot >= layerCount) break;
       float height = layerShapes[slot].y;
       if (height <= 0.0 || slot == hiddenSlot) continue;
       float layer = seedDistance;

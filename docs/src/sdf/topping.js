@@ -168,6 +168,7 @@ export const toppingChunk = /* glsl */ `
   float toppingCarveDistance(vec2 q) {
     float carve = NO_SURFACE_METERS;
     for (int slot = 0; slot < LAYER_SLOTS; slot++) {
+      if (slot >= layerCount) break;
       float height = layerShapes[slot].y;
       if (height <= 0.0) continue;
       float halfHeight = 0.5 * (height + CARVE_SEAM_METERS);

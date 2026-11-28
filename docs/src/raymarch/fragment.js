@@ -303,6 +303,7 @@ export const raymarchFragmentShader = /* glsl */ `
   float marchStepFactor() {
     float stepFactor = 1.0;
     for (int slot = 0; slot < LAYER_SLOTS; slot++) {
+      if (slot >= layerCount) break;
       if (layerCrumbs[slot].w > 0.0) stepFactor = IRREGULARITY_STEP_FACTOR;
     }
     if (plateCrumb.w > 0.0) stepFactor = IRREGULARITY_STEP_FACTOR;
@@ -443,11 +444,13 @@ export const raymarchFragmentShader = /* glsl */ `
   // bump mapping, https://dl.acm.org/doi/10.1145/965139.507101, from the
   // height's forward differences along each axis, so three more reads,
   // the normal tilted against the height's gradient across the surface.
-  // A texture with no bumps leaves it as it is.
-  vec3 plateBumpNormal(vec3 normal, vec3 p) {
+  // A texture with no bumps leaves it as it is. The height at p itself is
+  // plateWear's z, as plateWearAt() gives it, so the three taps are the
+  // only other reads.
+  vec3 plateBumpNormal(vec3 normal, vec3 p, vec3 plateWear) {
     if (!plateHasBump()) return normal;
     const float e = PLATE_BUMP_EPSILON_METERS;
-    float height = plateHeightAt(p);
+    float height = plateWear.z;
     vec3 gradient = vec3(
       plateHeightAt(p + vec3(e, 0.0, 0.0)) - height,
       plateHeightAt(p + vec3(0.0, e, 0.0)) - height,
@@ -550,7 +553,16 @@ export const raymarchFragmentShader = /* glsl */ `
         );
       }
     }
-    vec3 albedo = cakeAlbedoOf(materialId, point);
+    // A worn metal plate's patina, scratch and bump height, worked out once
+    // for the pixel; every other pixel leaves it 0.
+    vec3 plateWear = vec3(0.0);
+    if (
+      abs(materialId - MATERIAL_PLATE) < 0.5 &&
+      isPlateTexture(PLATE_TEXTURE_WORN_METAL)
+    ) {
+      plateWear = plateWearAt(point);
+    }
+    vec3 albedo = cakeAlbedoOf(materialId, plateWear, point);
     if (occlusion < 1.0) albedo = warmedCrumbAlbedo(albedo, 1.0 - occlusion);
     float metalness = cakeMetalnessOf(materialId);
     float sheenShare = mix(1.0, METAL_SHEEN_SHARE, metalness);
@@ -559,7 +571,7 @@ export const raymarchFragmentShader = /* glsl */ `
     material.diffuseContribution = albedo * (1.0 - metalness);
     material.metalness = metalness;
     material.roughness = clamp(
-      cakeRoughnessOf(materialId, point),
+      cakeRoughnessOf(materialId, plateWear, point),
       MIN_ROUGHNESS,
       1.0
     );
@@ -577,7 +589,7 @@ export const raymarchFragmentShader = /* glsl */ `
     vec3 geometryPosition = (viewMatrix * vec4(point, 1.0)).xyz;
     vec3 shadingNormal = normal;
     if (abs(materialId - MATERIAL_PLATE) < 0.5) {
-      shadingNormal = plateBumpNormal(normal, point);
+      shadingNormal = plateBumpNormal(normal, point, plateWear);
     }
     vec3 geometryNormal = transformDirection(shadingNormal, viewMatrix);
     vec3 geometryViewDir = transformDirection(toViewer, viewMatrix);
@@ -629,7 +641,9 @@ export const raymarchFragmentShader = /* glsl */ `
         // share changes nothing. The second, the back light, takes its own
         // share instead, filtered by the rim magenta, and the third and
         // fourth, the plate lights, the metalness itself, so only a metal
-        // sees them.
+        // sees them. RE_Direct_Physical() scales every term it adds by the
+        // light's colour, 0 at a share of 0, so the plate lights' RE_Direct()
+        // is skipped where the metalness is 0, and adds nothing there.
         share = backShare * rimFilter;
         if (UNROLLED_LOOP_INDEX >= 2) share = vec3(metalness);
         if (UNROLLED_LOOP_INDEX == 0) {
@@ -640,15 +654,17 @@ export const raymarchFragmentShader = /* glsl */ `
           );
         }
         directLight.color *= share;
-        RE_Direct(
-          directLight,
-          geometryPosition,
-          geometryNormal,
-          geometryViewDir,
-          geometryClearcoatNormal,
-          material,
-          reflectedLight
-        );
+        if (UNROLLED_LOOP_INDEX < 2 || metalness > 0.0) {
+          RE_Direct(
+            directLight,
+            geometryPosition,
+            geometryNormal,
+            geometryViewDir,
+            geometryClearcoatNormal,
+            material,
+            reflectedLight
+          );
+        }
       }
       #pragma unroll_loop_end
     #endif

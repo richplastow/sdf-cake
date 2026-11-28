@@ -21,7 +21,7 @@ type: plan
   times: 4 per normal, and `throughTranslucent()`, with its own march,
   normal and shading, at three call sites.
 - Follows [Plan 21](./21-uniform-budget.md), whose start-up log
-  this extends; [Plan 22](../todo/22-frame-cost.md) builds on the code this
+  this extends; [Plan 22](./22-frame-cost.md) builds on the code this
   plan leaves.
 - Written after the work, as a record: the steps below are what was
   built.

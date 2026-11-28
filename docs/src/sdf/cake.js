@@ -7,7 +7,11 @@
  */
 
 import { Color, SRGBColorSpace } from "three";
-import { DECORATION_SLOTS, LAYER_SLOTS } from "../cake/slots.js";
+import {
+  DECORATION_SLOTS,
+  LAYER_SLOTS,
+  layerCountOf,
+} from "../cake/slots.js";
 import {
   WONKY_TEAR_METERS,
   WONKY_TEAR_RADIANS_PER_METER,
@@ -178,8 +182,13 @@ export const cakeChunk = /* glsl */ `
   }
 
   // The albedo of a material id at the point hit, which an inclusion's
-  // and a sprinkle's colour need.
-  vec3 cakeAlbedoOf(float materialId, vec3 point) {
+  // and a sprinkle's colour need. A worn metal plate's plateWear comes
+  // from plateWearAt(), and is vec3(0.0) for any other pixel.
+  vec3 cakeAlbedoOf(
+    float materialId,
+    vec3 plateWear,
+    vec3 point
+  ) {
     if (materialId < MATERIAL_PLATE - 0.5) {
       int slot = int(materialId + 0.5);
       float inclusion = layerInclusionAt(point, slot);
@@ -187,7 +196,9 @@ export const cakeChunk = /* glsl */ `
       if (layerHoleFilledAt(point, slot)) return HOLE_FILL_COLOR;
       return layerCrustedColorAt(point, slot);
     }
-    if (materialId < MATERIAL_TOPPING - 0.5) return plateAlbedoAt(point);
+    if (materialId < MATERIAL_TOPPING - 0.5) {
+      return plateAlbedoAt(point, plateWear);
+    }
     if (materialId < MATERIAL_TOPPING + 0.5) return toppingColor;
     return decorationAlbedoOf(materialId, point);
   }
@@ -299,6 +310,7 @@ export const cakeChunk = /* glsl */ `
     float leastBound = plateBound;
     int firstSlot = -1;
     for (int slot = 0; slot < LAYER_SLOTS; slot++) {
+      if (slot >= layerCount) break;
       if (layerShapes[slot].y <= 0.0 || slot == hidden) continue;
       float bound = layerBoundDistance(q, slot);
       if (bound < leastBound) {
@@ -389,8 +401,13 @@ export const cakeChunk = /* glsl */ `
   }
 
   // The roughness of a material id at the point hit, which an
-  // inclusion's needs.
-  float cakeRoughnessOf(float materialId, vec3 point) {
+  // inclusion's needs, with a worn metal plate's plateWear as
+  // cakeAlbedoOf() takes it.
+  float cakeRoughnessOf(
+    float materialId,
+    vec3 plateWear,
+    vec3 point
+  ) {
     if (materialId < MATERIAL_PLATE - 0.5) {
       int slot = int(materialId + 0.5);
       float inclusion = layerInclusionAt(point, slot);
@@ -398,7 +415,9 @@ export const cakeChunk = /* glsl */ `
       if (layerHoleFilledAt(point, slot)) return HOLE_FILL_ROUGHNESS;
       return layerFinishes[slot].y;
     }
-    if (materialId < MATERIAL_TOPPING - 0.5) return plateRoughnessAt(point);
+    if (materialId < MATERIAL_TOPPING - 0.5) {
+      return plateRoughnessAt(point, plateWear);
+    }
     if (materialId < MATERIAL_TOPPING + 0.5) return toppingRoughness;
     return decorationRoughnessOf(materialId);
   }
@@ -435,6 +454,9 @@ export const createCakeUniforms = () => ({
   layerColors: {
     value: Array.from({ length: LAYER_SLOTS }, () => new Color()),
   },
+  // One more than the highest slot of height above 0, which
+  // writeCakeUniforms() works out each frame.
+  layerCount: { value: 0 },
   // Four numbers a slot: its hole strength, its hole cell, its inclusion
   // cell and its irregularity, the last three in metres.
   layerCrumbs: { value: new Float32Array(4 * LAYER_SLOTS) },
@@ -516,6 +538,8 @@ export const createCakeUniforms = () => ({
  *   falling item; the camera's fit reads `values.bounds`, without it.
  * - Derives `wonkyRadiusMeters` from the sprung layers, by wonkyRadiusOf()
  *   in src/cake/wonky.js, so it springs with them.
+ * - Derives `layerCount` from the sprung layers, by layerCountOf() in
+ *   src/cake/slots.js, so a growing layer is counted from its first frame.
  * - Clamps, since an underdamped spring can pass through 0: every length
  *   at 0 and below, so a layer's bottom never sinks into the plate, the
  *   coverage, the wonkiness, the bite's share and each layer's softness
@@ -545,6 +569,7 @@ export const writeCakeUniforms = (uniforms, values) => {
       values.wonkyPhasesRadians[index];
   }
   uniforms.wonkyRadiusMeters.value = wonkyRadiusOf(layers);
+  uniforms.layerCount.value = layerCountOf(layers);
 
   const bakes = uniforms.layerBakes.value;
   const crumbs = uniforms.layerCrumbs.value;
