@@ -1,16 +1,16 @@
 /*
  * The page follows the operating system's light or dark mode through
- * `color-scheme`, `light-dark()` and the system colours `Canvas` and
- * `CanvasText`, so it needs no media query. The cake keeps its own colours
+ * `color-scheme`, `light-dark()` and the system colour `CanvasText`, so it
+ * needs no media query. The cake keeps its own colours
  * whatever the colour scheme: src/cake/materials.js sets them. Where a ray
  * misses the cake, the fragment shader writes a clear pixel, so the page
  * colour shows through the transparent canvas as the background.
  */
 
 :root {
-  /* the arrow buttons that walk the cakes: a translucent disc behind a
-     chevron, in the page's colours */
-  --cake-arrow-background: light-dark(rgb(255 255 255 / 0.7), rgb(0 0 0 / 0.5));
+  /* the arrow buttons that walk the cakes: an opaque disc behind a
+     chevron, white on the light page and black on the dark page */
+  --cake-arrow-background: light-dark(#ffffff, #000000);
   --cake-arrow-color: CanvasText;
   --cake-arrow-icon-size: 1.5rem;
   --cake-arrow-size: 3rem; /* the button's width and height */
@@ -59,8 +59,9 @@
   --eaten-min-length: 12rem;
   --reveal-length: 40vh; /* the reveal slider's length, up the right */
   /* the page's colour, showing through the transparent canvas: a light grey
-     on the light page, and the system's own on the dark page */
-  --page-color: light-dark(#f0f0f0, Canvas);
+     on the light page and a near-black on the dark page, set here rather
+     than left to the system's `Canvas`, so every device shows the same */
+  --page-color: light-dark(#eeeeee, #181818);
 
   color-scheme: light dark;
   font-family: system-ui, sans-serif;

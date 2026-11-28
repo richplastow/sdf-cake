@@ -100,6 +100,7 @@ const LAYER_SURFACE_KEYS = [
   "crustSaturation",
   "holeFill",
   "holeStrength",
+  "rimMagenta",
   "rise",
   "roughness",
   "scorch",
@@ -124,7 +125,12 @@ const PLATE_LENGTH_KEYS = [
 ];
 const PLATE_SURFACE_KEYS = ["holeStrength", "metalness", "roughness"];
 const TOPPING_LENGTH_KEYS = ["pileMeters", "roundingMeters", "thicknessMeters"];
-const TOPPING_SURFACE_KEYS = ["invisible", "roughness", "translucency"];
+const TOPPING_SURFACE_KEYS = [
+  "invisible",
+  "rimMagenta",
+  "roughness",
+  "translucency",
+];
 
 // The kind whose items carry a flame.
 const CANDLE_KIND_ID = kindNamed("candle").id;
@@ -203,6 +209,7 @@ export const createCakeMotion = (cake) => {
       stack: { ...cake.bounds.stack },
     },
     biteShare: cake.biteShare,
+    spongeShadeTint: [...cake.spongeShadeTint],
     wonky: cake.wonky,
     wonkyPhasesRadians: [...cake.wonkyPhasesRadians],
   };
@@ -239,6 +246,7 @@ export const createCakeMotion = (cake) => {
       PLATE_SURFACE_KEYS,
       values.plate,
     ),
+    spongeShadeTint: cake.spongeShadeTint.map(createSpring),
     slice: {
       fromRadians: cake.eatenAngleRadians,
       progress: 1,
@@ -437,6 +445,9 @@ const retargetParts = (motion, cake) => {
   motion.coverage.target = cake.topping.coverage;
   motion.biteShare.target = cake.biteShare;
   motion.wonky.target = cake.wonky;
+  for (let index = 0; index < motion.spongeShadeTint.length; index++) {
+    motion.spongeShadeTint[index].target = cake.spongeShadeTint[index];
+  }
   for (let index = 0; index < motion.wonkyPhases.length; index++) {
     motion.wonkyPhases[index].target = cake.wonkyPhasesRadians[index];
   }
@@ -503,6 +514,11 @@ export const stepCakeMotion = (motion, deltaSeconds) => {
   values.biteShare = motion.biteShare.value;
   stepSpring(motion.wonky, COLOR_SPRING, dt);
   values.wonky = motion.wonky.value;
+  for (let index = 0; index < motion.spongeShadeTint.length; index++) {
+    const channel = motion.spongeShadeTint[index];
+    stepSpring(channel, COLOR_SPRING, dt);
+    values.spongeShadeTint[index] = channel.value;
+  }
   for (let index = 0; index < motion.wonkyPhases.length; index++) {
     const phase = motion.wonkyPhases[index];
     stepSpring(phase, COLOR_SPRING, dt);
@@ -847,6 +863,7 @@ const snapCakeMotion = (motion) => {
   snapSpring(motion.coverage);
   snapSpring(motion.biteShare);
   snapSpring(motion.wonky);
+  for (const channel of motion.spongeShadeTint) snapSpring(channel);
   for (const phase of motion.wonkyPhases) snapSpring(phase);
 
   motion.slice.progress = 1;

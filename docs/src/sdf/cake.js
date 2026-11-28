@@ -65,6 +65,10 @@ export const cakeChunk = /* glsl */ `
   uniform float stackBoundBottomMeters;
   uniform float stackBoundRadiusMeters;
   uniform float stackBoundTopMeters;
+  // The multiplier, in linear space, that the shading puts on a sponge
+  // layer's hemisphere irradiance, which fills its shade. Its luminance is
+  // about 1, so a shaded sponge turns richer in colour, not darker.
+  uniform vec3 spongeShadeTint;
 
   ${decorationsChunk}
 
@@ -108,7 +112,7 @@ export const cakeChunk = /* glsl */ `
     return inclusionAt(
       point,
       cellMeters,
-      vec4(layerInclusionWeights[slot], 0.0)
+      vec4(layerInclusionWeights[slot].xyz, 0.0)
     );
   }
 
@@ -374,6 +378,18 @@ export const cakeChunk = /* glsl */ `
     return DECORATION_METALNESS;
   }
 
+  // How far a material id's back-light and sheen tint is filtered to
+  // magenta, 0 to 1: a layer's and the topping's, from the fourth number of
+  // its inclusion weights and from its own uniform; the plate and a
+  // decoration have none.
+  float cakeRimMagentaOf(float materialId) {
+    if (materialId < MATERIAL_PLATE - 0.5) {
+      return layerInclusionWeights[int(materialId + 0.5)].w;
+    }
+    if (abs(materialId - MATERIAL_TOPPING) < 0.5) return toppingRimMagenta;
+    return 0.0;
+  }
+
   // The roughness of a material id at the point hit, which an
   // inclusion's needs.
   float cakeRoughnessOf(float materialId, vec3 point) {
@@ -427,8 +443,10 @@ export const createCakeUniforms = () => ({
   // cell and its irregularity, the last three in metres.
   layerCrumbs: { value: new Float32Array(4 * LAYER_SLOTS) },
   layerHeightsMeters: { value: new Float32Array(LAYER_SLOTS) },
-  // Three numbers a slot: its shares of chips, nuts and raisins.
-  layerInclusionWeights: { value: new Float32Array(3 * LAYER_SLOTS) },
+  // Four numbers a slot: its shares of chips, nuts and raisins, and its rim
+  // magenta, 0 to 1. A fourth number rides a vec4, as a vec3 array takes a
+  // whole vector a slot anyway, so the rim magenta costs no uniform vector.
+  layerInclusionWeights: { value: new Float32Array(4 * LAYER_SLOTS) },
   layerRoughnesses: { value: new Float32Array(LAYER_SLOTS) },
   layerRoundingsMeters: { value: new Float32Array(LAYER_SLOTS) },
   layerTopRadiiMeters: { value: new Float32Array(LAYER_SLOTS) },
@@ -480,11 +498,14 @@ export const createCakeUniforms = () => ({
   toppingDripWaves: { value: 0 },
   toppingPileMeters: { value: 0 },
   toppingRadiusMeters: { value: 0 },
+  toppingRimMagenta: { value: 0 },
   toppingRoughness: { value: 0 },
   toppingRoundingMeters: { value: 0 },
   toppingThicknessMeters: { value: 0 },
   toppingTranslucency: { value: 0 },
   toppingInvisible: { value: 0 },
+  // Three linear multipliers, r, g and b, of luminance about 1.
+  spongeShadeTint: { value: new Float32Array(3) },
   wonky: { value: 0 },
   wonkyPhasesRadians: { value: new Float32Array(3) },
   wonkyRadiusMeters: { value: 0 },
@@ -508,7 +529,8 @@ export const createCakeUniforms = () => ({
  *   coverage, the wonkiness, the bite's share and each layer's softness
  *   within 0 and 1, each layer's hole strength and translucency within 0
  *   and 1, and each layer's rounding at the least of its radii and half
- *   its height, and the plate's hole strength within 0 and 1.
+ *   its height, the plate's hole strength within 0 and 1, and each
+ *   channel of the sponge shade tint at 0 and above.
  * - Allocates nothing, so it is safe on the per-frame path.
  * @param uniforms The material's uniforms, as createCakeUniforms() made
  *   them and UniformsUtils.merge() copied them.
@@ -523,6 +545,10 @@ export const writeCakeUniforms = (uniforms, values) => {
   uniforms.eatenAngleRadians.value = values.eatenAngleRadians;
   uniforms.wonky.value = Math.min(Math.max(values.wonky, 0), 1);
   for (let index = 0; index < 3; index++) {
+    uniforms.spongeShadeTint.value[index] = Math.max(
+      values.spongeShadeTint[index],
+      0,
+    );
     uniforms.wonkyPhasesRadians.value[index] =
       values.wonkyPhasesRadians[index];
   }
@@ -566,8 +592,9 @@ export const writeCakeUniforms = (uniforms, values) => {
       1,
     );
     for (let index = 0; index < 3; index++) {
-      weights[3 * slot + index] = layer.inclusionWeights[index];
+      weights[4 * slot + index] = layer.inclusionWeights[index];
     }
+    weights[4 * slot + 3] = Math.min(Math.max(layer.rimMagenta, 0), 1);
     uniforms.layerRoughnesses.value[slot] = layer.roughness;
     uniforms.layerRoundingsMeters.value[slot] = Math.min(
       Math.max(layer.roundingMeters, 0),
@@ -618,6 +645,10 @@ export const writeCakeUniforms = (uniforms, values) => {
   uniforms.toppingDripWaves.value = topping.dripWaves;
   uniforms.toppingPileMeters.value = Math.max(topping.pileMeters, 0);
   uniforms.toppingRadiusMeters.value = Math.max(topping.radiusMeters, 0);
+  uniforms.toppingRimMagenta.value = Math.min(
+    Math.max(topping.rimMagenta, 0),
+    1,
+  );
   uniforms.toppingRoughness.value = topping.roughness;
   uniforms.toppingRoundingMeters.value = Math.max(topping.roundingMeters, 0);
   uniforms.toppingThicknessMeters.value = Math.max(

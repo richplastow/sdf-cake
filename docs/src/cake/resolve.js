@@ -22,6 +22,11 @@ import {
 // radius and at both ends: 2 mm, which covers the march's own slop and
 // nothing else.
 const BOUND_MARGIN_METERS = 0.002;
+// The multiplier on a sponge's shade where a recipe gives no
+// `spongeShadeTint`: three linear (not sRGB) channels, r, g and b, of
+// luminance about 1, so the shade turns a warm red, richer, not darker. A
+// first guess, to tune by eye.
+const DEFAULT_SPONGE_SHADE_TINT = [1.25, 0.92, 0.78];
 const FULL_TURN_RADIANS = 2 * Math.PI;
 // The kinds of inclusion, in the order of a layer's `inclusionWeights`, as
 // a recipe layer's `inclusions` names their counts.
@@ -80,7 +85,8 @@ export const EATEN_MAX_RADIANS = FULL_TURN_RADIANS - SLIVER_RADIANS;
  *   volume over its inclusions' total count, 0 for none; its
  *   `inclusionWeights`, the chips', nuts' and raisins' shares of that
  *   count, all 0 for none; and its `irregularityMeters`.
- * - Each layer's `translucency`, 0 to 1, is its material's, defaulting to
+ * - Each layer's `rimMagenta`, 0 to 1, is its material's, defaulting to 0,
+ *   and its `translucency`, 0 to 1, is its material's, defaulting to
  *   0, opaque, and its `holeFill` 1 where its material fills its holes
  *   with chocolate, else 0, and its `crust`, 0 to 1, how far its material
  *   browns near its outer surface, defaulting to 0, and its
@@ -96,6 +102,9 @@ export const EATEN_MAX_RADIANS = FULL_TURN_RADIANS - SLIVER_RADIANS;
  *   filling, are its material's, defaulting to 0 and false, and its
  *   `wonkyAngleRadians`, its dome's and soft shift's direction, comes from
  *   the cake's hash and its slot; an unused slot's are 0, false and 0.
+ * - The cake's `spongeShadeTint`, three linear multipliers of luminance
+ *   about 1 that colour its sponge layers' shade, is the recipe's, else
+ *   `DEFAULT_SPONGE_SHADE_TINT`, copied.
  * - The cake's `wonky`, 0 to 1, is the recipe's, and its
  *   `wonkyPhasesRadians`, its outline's three phases, come from its hash,
  *   as src/cake/wonky.js draws them.
@@ -130,13 +139,14 @@ export const EATEN_MAX_RADIANS = FULL_TURN_RADIANS - SLIVER_RADIANS;
  *   push the coat further out, in radius, and by the same plus its pile
  *   and its tallest decoration at the top, as writeCakeBounds() works
  *   them out, and by its wonkiness's reach, in radius and at the top.
- * - The topping's `translucency`, 0 to 1, defaults to 0, opaque, and its
+ * - The topping's `rimMagenta`, 0 to 1, is its material's, defaulting to 0;
+ *   its `translucency`, 0 to 1, defaults to 0, opaque, and its
  *   `invisible` is 1 where the recipe's `isInvisible` hides it, else 0.
  * - Colours stay sRGB `#rrggbb` strings, as the palette gives them.
  * @param recipe A recipe, as src/cake/recipes.js holds them.
  * @returns The resolved cake: `plate`, `layers`, `topping`,
- *   `biteShare`, `eatenAngleRadians`, `bounds`, `wonky` and
- *   `wonkyPhasesRadians`.
+ *   `biteShare`, `eatenAngleRadians`, `bounds`, `spongeShadeTint`, `wonky`
+ *   and `wonkyPhasesRadians`.
  */
 export const resolveRecipe = (recipe) => {
   const plate = resolvePlate(recipe.plate);
@@ -170,6 +180,7 @@ export const resolveRecipe = (recipe) => {
         total > 0 ? Math.cbrt(layerVolumeMeters3(layer) / total) : 0,
       inclusionWeights: counts.map((count) => (total > 0 ? count / total : 0)),
       irregularityMeters: layer.irregularityMeters,
+      rimMagenta: material.rimMagenta ?? 0,
       translucency: material.translucency ?? 0,
       ...wonkyLayerOf(recipe, layer, slot),
     });
@@ -198,6 +209,7 @@ export const resolveRecipe = (recipe) => {
       inclusionCellMeters: 0,
       inclusionWeights: [0, 0, 0],
       irregularityMeters: 0,
+      rimMagenta: 0,
       translucency: 0,
       rise: 0,
       soft: false,
@@ -236,6 +248,9 @@ export const resolveRecipe = (recipe) => {
     biteShare: recipe.biteDontSlice ? 1 : 0,
     eatenAngleRadians: eatenRadiansForFraction(recipe.eaten.minFraction),
     bounds,
+    spongeShadeTint: [
+      ...(recipe.spongeShadeTint ?? DEFAULT_SPONGE_SHADE_TINT),
+    ],
     wonky: recipe.wonky,
     wonkyPhasesRadians: wonkyPhasesOf(recipe),
   };
@@ -265,6 +280,7 @@ export const eatenRadiansForFraction = (fraction) =>
  *   its `dripMeters` times its waves over the least radius a drip can end
  *   on, any layer's either radius less its rounding, is at most
  *   `MAX_DRIP_TERM`.
+ * - `spongeShadeTint`, where given, is three numbers of 0 or more.
  * - `wonky` lies within 0 and 1.
  * - `biteDontSlice` is a boolean.
  * - `eaten.steps` is at least 1; `eaten.minFraction` is at most
@@ -381,6 +397,16 @@ export const validateRecipe = (recipe) => {
           `${MAX_DRIP_TERM}.`,
       );
     }
+  }
+
+  if (
+    recipe.spongeShadeTint !== undefined &&
+    !(
+      recipe.spongeShadeTint.length === 3 &&
+      recipe.spongeShadeTint.every((channel) => channel >= 0)
+    )
+  ) {
+    problems.push("Its spongeShadeTint is not three numbers of 0 or more.");
   }
 
   if (!isFraction(recipe.wonky)) {
@@ -663,7 +689,8 @@ const resolvePlate = (plate) => {
  * @param crown The resolved layer with the highest top, or `null` for a
  *   cake with no layers, which has nothing to coat.
  * @returns The topping's base and crown radius, its coverage, lengths in
- *   metres, wave count, colour, roughness and translucency; all zeros,
+ *   metres, wave count, colour, rim magenta, roughness and translucency;
+ *   all zeros,
  *   coloured `#000000`, for no topping.
  */
 const resolveTopping = (topping, crown) => {
@@ -678,6 +705,7 @@ const resolveTopping = (topping, crown) => {
       dripMeters: 0,
       dripWaves: 0,
       color: NO_PART_COLOR,
+      rimMagenta: 0,
       roughness: 0,
       translucency: 0,
       invisible: 0,
@@ -694,6 +722,7 @@ const resolveTopping = (topping, crown) => {
     dripMeters: topping.dripMeters,
     dripWaves: topping.dripWaves,
     color: material.color,
+    rimMagenta: material.rimMagenta ?? 0,
     roughness: material.roughness,
     translucency: topping.translucency ?? 0,
     invisible: topping.isInvisible ? 1 : 0,

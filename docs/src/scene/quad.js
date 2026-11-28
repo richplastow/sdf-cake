@@ -5,6 +5,7 @@
  */
 
 import {
+  Color,
   Mesh,
   PlaneGeometry,
   ShaderMaterial,
@@ -21,7 +22,10 @@ const QUAD_SIZE_CLIP = 2; // the quad spans clip space, -1 to 1
  * - Its ShaderMaterial has `lights: true`, so each frame the renderer fills
  *   the light uniforms that UniformsLib.lights declares from the scene's
  *   lights, and `dfgLUT`, the lookup texture Three.js's physical shading
- *   reads, from its own.
+ *   reads, from its own. `sheenTint`, a linear colour that
+ *   setLightsForColorScheme() writes each frame, tints the sheen, and
+ *   `grazingDim`, which it also writes, dims the sheen and back light
+ *   where a surface is seen edge-on.
  * - UniformsUtils.merge() clones each Color, matrix, vector and texture it
  *   is given, those in an array included, but passes a Float32Array by
  *   reference. The camera's two matrices, which the shader must read live,
@@ -38,6 +42,8 @@ export const createRaymarchQuad = (camera) => {
   const uniforms = UniformsUtils.merge([
     UniformsLib.lights,
     { dfgLUT: { value: null } },
+    { grazingDim: { value: 0 } },
+    { sheenTint: { value: new Color() } },
     createCakeUniforms(),
   ]);
   uniforms.cameraProjectionMatrixInverse = {

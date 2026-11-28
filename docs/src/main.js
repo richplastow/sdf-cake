@@ -61,7 +61,8 @@ import {
   stepCakeMotion,
 } from "./motion/cake-motion.js";
 import { CAMERA_SPRING, createSpring, stepSpring } from "./motion/spring.js";
-import { createLights } from "./scene/lights.js";
+import { stepColorSchemeBlend } from "./scene/color-scheme.js";
+import { createLights, setLightsForColorScheme } from "./scene/lights.js";
 import { createRaymarchQuad } from "./scene/quad.js";
 import { writeCakeUniforms } from "./sdf/cake.js";
 import {
@@ -181,9 +182,31 @@ camera.rotation.x = -CAMERA_ELEVATION_RADIANS;
 // the march costs nothing more, yet the picture is the cake turning under
 // lights that keep their place beside the viewer.
 const rig = new Group();
-rig.add(camera, ...createLights());
+const lights = createLights();
+// The key, back, plate and plate fill lights are directional indices 0, 1, 2
+// and 3.
+rig.add(
+  camera,
+  lights.key,
+  lights.back,
+  lights.plate,
+  lights.plateFill,
+  lights.fill,
+);
 const quad = createRaymarchQuad(camera);
 scene.add(rig, quad);
+
+// Light Mode lights the scene brighter and flatter than Dark Mode, as the
+// page's own CSS follows the preferred scheme. The blend starts at its
+// scheme, so the page loads with no fade, and a switch fades it over
+// COLOR_SCHEME_TRANSITION_SECONDS in the animation loop.
+const darkScheme = matchMedia("(prefers-color-scheme: dark)");
+let isLightScheme = !darkScheme.matches;
+let colorSchemeBlend = isLightScheme ? 1 : 0; // 0 Dark Mode to 1 Light Mode
+darkScheme.addEventListener("change", (event) => {
+  isLightScheme = !event.matches;
+});
+setLightsForColorScheme(lights, colorSchemeBlend, quad.material.uniforms);
 
 /** #### Resolves a recipe and places its decorations
  * - Placement is deterministic, so a cake always decorates the same way.
@@ -784,6 +807,12 @@ renderer.setAnimationLoop((timestampMs) => {
     playActionNow(),
     autoplay !== null && isAtEnd(autoplay),
   );
+  colorSchemeBlend = stepColorSchemeBlend(
+    colorSchemeBlend,
+    deltaSeconds,
+    isLightScheme,
+  );
+  setLightsForColorScheme(lights, colorSchemeBlend, quad.material.uniforms);
   stepCakeMotion(motion, transitionTimeScale * deltaSeconds);
   writeCakeUniforms(quad.material.uniforms, motion.values);
   stepCameraFit(transitionTimeScale * deltaSeconds);

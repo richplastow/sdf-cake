@@ -76,6 +76,9 @@ const SOFT_RISE = 0.5;
 // its top sags, below 0, or domes, above 0, with the cake's `wonky`, as
 // src/cake/wonky.js shapes it, and `soft`, true for a filling that is set
 // off its sponge and oozes past it; left out, they are 0 and false. A
+// layer's or topping's material may give a `rimMagenta`, 0 to 1, which
+// filters the back light and the sheen it catches towards magenta, as the
+// shader's RIM_MAGENTA_FILTER sets out; left out, it is 0, unfiltered. A
 // plate's material may give a `texture`, `"earthenware"`, `"stone"` or
 // `"wornMetal"`, which src/sdf/plate.js draws over its colour and
 // roughness, as src/cake/resolve.js numbers it; left out, the plate is
@@ -314,7 +317,9 @@ export const MATERIALS = {
     rise: 0,
   },
   cheesecake: {
-    color: "#f5e6c8",
+    // A cool cream: #f5e6c8 times the old pale blue fill's sky over the
+    // neutral one, so the filling keeps the colour it had under that sky.
+    color: "#ece7d2",
     roughness: 0.7,
     metalness: 0,
     holeStrength: 0,
@@ -327,6 +332,7 @@ export const MATERIALS = {
     metalness: 0,
     holeStrength: 0,
     holeCellMeters: 0,
+    rimMagenta: 1,
   },
   marzipan: {
     color: "#f0d98a",

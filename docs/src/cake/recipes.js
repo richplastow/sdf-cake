@@ -45,6 +45,10 @@ const CANDLE_RING = Array.from({ length: CANDLE_RING_COUNT }, (_, i) => {
  *   it, and optionally `tiltZRadians`, its tilt about Z, and
  *   `yawRadians`, its turn about Y, in place of a hashed tilt and yaw.
  *   The eaten slice is cut about +X.
+ * - An optional `spongeShadeTint`, three linear (not sRGB) multipliers, r,
+ *   g and b, of luminance about 1, colours the shade of the cake's sponge
+ *   layers, which the shader lights by the hemisphere fill: a warm red
+ *   where left out, so shade turns richer, not darker.
  * - A topping's optional `isInvisible`, when true, draws nothing of it,
  *   while scattered decorations still sit within its cap's flat, on the
  *   layer beneath, and the reveal slider gives it no stop of its own.
@@ -682,6 +686,8 @@ export const RECIPES = [
     id: "banh-bo",
     wonky: 0.2,
     biteDontSlice: false,
+    // An aqua blue shade, for a navy-green one on the green pandan sponge.
+    spongeShadeTint: [0.7, 1.05, 1.25],
     // A Vietnamese cow cake, bánh bò: two green pandan sponges, browned
     // where they baked against the tin, with cream between, on a thick,
     // shallow earthenware plate, brown and beige, pitted and flecked with

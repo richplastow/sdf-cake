@@ -45,6 +45,7 @@ export const toppingChunk = /* glsl */ `
   uniform float toppingDripWaves;
   uniform float toppingPileMeters;
   uniform float toppingRadiusMeters;
+  uniform float toppingRimMagenta; // 0 to 1, unitless
   uniform float toppingRoughness;
   uniform float toppingRoundingMeters;
   uniform float toppingThicknessMeters;

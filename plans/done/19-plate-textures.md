@@ -17,7 +17,7 @@ type: plan
 - Builds on [Plan 08](./08-crumb.md), whose holes, inclusions and
   irregularity the stone reuses, and on [Plan 14](./14-better-sponge.md),
   whose jittered octave keeps the stone's pits off a lattice; feeds
-  [Plan 20](../todo/20-lighting.md), whose sheen reads over the wear.
+  [Plan 20](./20-lighting.md), whose sheen reads over the wear.
 - The noise is Plan 08's valueNoise(), after iq's
   [value noise](https://iquilezles.org/articles/morenoise/); the bumps
   bend the normal as Blinn's

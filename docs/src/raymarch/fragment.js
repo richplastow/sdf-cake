@@ -19,8 +19,11 @@ import { primitivesChunk } from "../sdf/primitives.js";
  * - The shading mirrors Three.js's own lights_fragment_begin chunk, which
  *   cannot be included as it reads a mesh's varyings: the hit point and
  *   normal found by marching are converted to view space, where Three.js
- *   keeps its lights, and handed to the same RE_Direct() and
- *   RE_IndirectDiffuse() that MeshStandardMaterial uses.
+ *   keeps its lights, and handed to the same RE_Direct(),
+ *   RE_IndirectDiffuse() and indirect specular chunk that
+ *   MeshStandardMaterial uses. Only the first directional light, the key
+ *   light, is shadowed by a march; the others are unshadowed. The indirect
+ *   specular takes a procedural environment, not a map.
  * - Where a ray misses the cake the fragment is discarded, so the page
  *   shows through the transparent canvas.
  * - A ray that hits a translucent topping or layer, such as the jam, is
@@ -437,6 +440,57 @@ export const raymarchFragmentShader = /* glsl */ `
     return normalize(normal - (gradient - dot(gradient, normal) * normal));
   }
 
+  // The environment a reflected ray sees, as radiance: the hemisphere
+  // light's sky and ground mixed by the ray's height along its direction,
+  // blurred towards their mean by the roughness, plus a soft window along
+  // the first directional light's direction, the key light. The ray and
+  // both directions are in view space, where Three.js keeps its lights, so
+  // they ride the rig with the camera. The window's radiance does not
+  // follow the fill's intensity. The whole radiance takes the colour scheme's
+  // sheen tint, a linear colour. First guesses, to tune by eye.
+  uniform vec3 sheenTint;
+  // The share of the sheen and the back light taken away where a surface is
+  // seen edge-on, written by setLightsForColorScheme(): Fresnel flares them
+  // there, which a red Dark Mode tint makes glaring. The power keeps the dim
+  // to grazing views: 3% of it applies at 60 degrees from face-on, 22% at
+  // 75 and 63% at 85.
+  uniform float grazingDim;
+  const float GRAZING_DIM_POWER = 5.0; // pow() exponent, unitless
+  const float ENVIRONMENT_WINDOW_RADIANCE = 1.5; // unitless, white
+  const float ENVIRONMENT_WINDOW_SHARPNESS = 8.0; // pow() exponent, unitless
+
+  // A metal plate keeps this share of the sheen and the back light, which
+  // would otherwise flatten its metallic look, scaled by its metalness.
+  const float METAL_SHEEN_SHARE = 0.05; // unitless
+
+  // The filter, linear and unitless, that a material with a rim magenta of
+  // 1 puts on the back light and the sheen: it keeps the red, takes most
+  // of the green and some of the blue, so a yellow-orange rim turns
+  // red-magenta, while the deep red of Dark Mode barely changes. A smaller
+  // rim magenta mixes it in from white. First guess, to tune by eye.
+  const vec3 RIM_MAGENTA_FILTER = vec3(1.2, 0.5, 0.85);
+
+  vec3 environmentRadianceAt(vec3 reflected, float roughness) {
+    vec3 radiance = vec3(0.0);
+    #if NUM_HEMI_LIGHTS > 0
+      HemisphereLight sky = hemisphereLights[0];
+      vec3 mirror = mix(
+        sky.groundColor,
+        sky.skyColor,
+        0.5 * dot(reflected, sky.direction) + 0.5
+      );
+      vec3 mean = 0.5 * (sky.skyColor + sky.groundColor);
+      radiance += mix(mirror, mean, roughness);
+    #endif
+    #if NUM_DIR_LIGHTS > 0
+      radiance += ENVIRONMENT_WINDOW_RADIANCE * pow(
+        max(dot(reflected, directionalLights[0].direction), 0.0),
+        ENVIRONMENT_WINDOW_SHARPNESS
+      );
+    #endif
+    return radiance * sheenTint;
+  }
+
   // The light a surface point reflects towards the viewer, split as
   // Three.js's ReflectedLight: the material at it, as
   // lights_physical_fragment builds it for a mesh without maps, lit by each
@@ -460,9 +514,18 @@ export const raymarchFragmentShader = /* glsl */ `
     // scales the indirect light once that is in. A layer whose holes are
     // filled, as layerDistance() reads it, has none.
     float occlusion = 1.0;
+    // A sponge layer, a layer with a crumb, takes spongeShadeTint, faded in
+    // with its hole strength as the occlusion is, so a layer that gains or
+    // loses its holes between cakes fades its tint in or out.
+    vec3 shadeTint = vec3(1.0);
     if (materialId < MATERIAL_PLATE - 0.5) {
       int slot = int(materialId + 0.5);
       float holeStrength = layerCrumbs[slot].x;
+      shadeTint = mix(
+        vec3(1.0),
+        spongeShadeTint,
+        min(holeStrength / AO_FADE_STRENGTH, 1.0)
+      );
       if (holeStrength > 0.0 && layerHoleFills[slot] <= 0.5) {
         occlusion = mix(
           1.0,
@@ -474,6 +537,7 @@ export const raymarchFragmentShader = /* glsl */ `
     vec3 albedo = cakeAlbedoOf(materialId, point);
     if (occlusion < 1.0) albedo = warmedCrumbAlbedo(albedo, 1.0 - occlusion);
     float metalness = cakeMetalnessOf(materialId);
+    float sheenShare = mix(1.0, METAL_SHEEN_SHARE, metalness);
     PhysicalMaterial material;
     material.diffuseColor = albedo;
     material.diffuseContribution = albedo * (1.0 - metalness);
@@ -506,6 +570,20 @@ export const raymarchFragmentShader = /* glsl */ `
     // The multiple-scattering terms, as lights_fragment_begin fills them
     // under STANDARD from the DFG lookup texture.
     float dotNV = saturate(dot(geometryNormal, geometryViewDir));
+    float grazingShare =
+      1.0 - grazingDim * pow(1.0 - dotNV, GRAZING_DIM_POWER);
+    // The back light's share: the metal's sheen share and the grazing
+    // share, and on a plate the metalness too, so a china plate, which the
+    // light's red or warm tint would turn cream, never sees it.
+    float backShare = sheenShare * grazingShare;
+    if (abs(materialId - MATERIAL_PLATE) < 0.5) backShare *= metalness;
+    // The back light's and the sheen's filter, for a material that rims
+    // magenta.
+    vec3 rimFilter = mix(
+      vec3(1.0),
+      RIM_MAGENTA_FILTER,
+      cakeRimMagentaOf(materialId)
+    );
     material.dfg = texture2D(dfgLUT, vec2(material.roughness, dotNV)).rg;
     float singleScatterEnergy = material.dfg.x + material.dfg.y;
     material.multiScatteringCompensation =
@@ -515,6 +593,7 @@ export const raymarchFragmentShader = /* glsl */ `
       ReflectedLight(vec3(0.0), vec3(0.0), vec3(0.0), vec3(0.0));
     IncidentLight directLight;
     vec3 directionToLight;
+    vec3 share; // declared here: an unrolled loop body has no block of its own
 
     // Each directional light, shadowed by the cake itself, along the light
     // turned back into the world.
@@ -528,12 +607,23 @@ export const raymarchFragmentShader = /* glsl */ `
           directLight.direction,
           viewMatrix
         );
-        // A face turned from the light marches no shadow:
-        // RE_Direct_Physical(), which RE_Direct() names, scales the light
-        // by saturate(dotNL), 0 there, so its share changes nothing.
-        directLight.color *= dot(normal, directionToLight) > 0.0
-          ? lightShareAt(directionToLight, hidden, normal, point)
-          : 0.0;
+        // Only the first light, the key, marches a shadow. A face turned
+        // from it marches none: RE_Direct_Physical(), which RE_Direct()
+        // names, scales the light by saturate(dotNL), 0 there, so its
+        // share changes nothing. The second, the back light, takes its own
+        // share instead, filtered by the rim magenta, and the third and
+        // fourth, the plate lights, the metalness itself, so only a metal
+        // sees them.
+        share = backShare * rimFilter;
+        if (UNROLLED_LOOP_INDEX >= 2) share = vec3(metalness);
+        if (UNROLLED_LOOP_INDEX == 0) {
+          share = vec3(
+            dot(normal, directionToLight) > 0.0
+              ? lightShareAt(directionToLight, hidden, normal, point)
+              : 0.0
+          );
+        }
+        directLight.color *= share;
         RE_Direct(
           directLight,
           geometryPosition,
@@ -560,7 +650,26 @@ export const raymarchFragmentShader = /* glsl */ `
       #pragma unroll_loop_end
     #endif
     RE_IndirectDiffuse(
-      irradiance,
+      irradiance * shadeTint,
+      geometryPosition,
+      geometryNormal,
+      geometryViewDir,
+      geometryClearcoatNormal,
+      material,
+      reflectedLight
+    );
+
+    // The environment as indirect specular. The hemisphere's irradiance
+    // has gone to the diffuse term above, so this takes an irradiance and
+    // a clearcoat radiance of 0, and adds the radiance times the single
+    // scattering alone.
+    RE_IndirectSpecular(
+      rimFilter * sheenShare * grazingShare * environmentRadianceAt(
+        reflect(-geometryViewDir, geometryNormal),
+        material.roughness
+      ),
+      vec3(0.0),
+      vec3(0.0),
       geometryPosition,
       geometryNormal,
       geometryViewDir,

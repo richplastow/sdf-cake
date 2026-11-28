@@ -75,7 +75,7 @@ type: plan
    computeSpecularOcclusion(dotNV, occlusion, roughness), from
    `lights_physical_pars_fragment`. shadeAt() adds no indirect specular
    today, so only the diffuse changes until
-   [Plan 20](../todo/20-lighting.md) adds one. The occlusion is iq's SDF ambient
+   [Plan 20](./20-lighting.md) adds one. The occlusion is iq's SDF ambient
    occlusion: the hit layer read `AO_SAMPLES`, 4, times along the
    normal, `AO_STEP_METERS`, 0.001, apart, as the sub-point below sets
    out; sample i's shortfall, `(i × step − d) /

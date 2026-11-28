@@ -26,7 +26,8 @@ import { toGlslFloat } from "./decorations.js";
  * - The arrays hold one entry per slot, lengths in metres. `layerCrumbs`
  *   packs a slot's crumb: x its hole strength, 0 to 1, y its hole cell, z
  *   its inclusion cell and w its irregularity's amplitude, in metres;
- *   `layerInclusionWeights` its shares of chips, nuts and raisins; and
+ *   `layerInclusionWeights` its shares of chips, nuts and raisins in x, y
+ *   and z, and its rim magenta, 0 to 1, in w, which the shading reads; and
  *   `layerTranslucencies` its translucency, 0 to 1, which the shading
  *   reads; and `layerHoleFills`, above 0.5 where the layer's holes are
  *   filled, solid, with HOLE_FILL_COLOR rather than cut; and
@@ -71,7 +72,7 @@ export const layersChunk = /* glsl */ `
   uniform vec4 layerScorches[${LAYER_SLOTS}];
   uniform float layerHeightsMeters[${LAYER_SLOTS}];
   uniform float layerHoleFills[${LAYER_SLOTS}];
-  uniform vec3 layerInclusionWeights[${LAYER_SLOTS}];
+  uniform vec4 layerInclusionWeights[${LAYER_SLOTS}];
   uniform float layerRoughnesses[${LAYER_SLOTS}];
   uniform float layerRoundingsMeters[${LAYER_SLOTS}];
   uniform float layerTopRadiiMeters[${LAYER_SLOTS}];
