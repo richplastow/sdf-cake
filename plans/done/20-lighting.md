@@ -87,7 +87,7 @@ type: plan
    environment and the back light are analytic. The back light adds 2
    fragment uniform vectors to a shader already over WebGL 2's guaranteed
    224, so the packing stays with the
-   [Uniform budget](../todo/21-uniform-budget.md) backlog item; the
+   [Uniform budget](./21-uniform-budget.md) backlog item; the
    plate light (Decision 8) adds 2 more, the sponge shade tint 1, the plate
    fill light (Decision 9) 2 and the topping's rim magenta (Decision 9) 1.
 6. **Light Mode lights the scene brighter and flatter.** The scene reads

@@ -168,20 +168,20 @@ export const toppingChunk = /* glsl */ `
   float toppingCarveDistance(vec2 q) {
     float carve = NO_SURFACE_METERS;
     for (int slot = 0; slot < LAYER_SLOTS; slot++) {
-      float height = layerHeightsMeters[slot];
+      float height = layerShapes[slot].y;
       if (height <= 0.0) continue;
       float halfHeight = 0.5 * (height + CARVE_SEAM_METERS);
       float bottomRadius =
-        max(layerBottomRadiiMeters[slot] - CARVE_INSET_METERS, 0.0);
+        max(layerShapes[slot].z - CARVE_INSET_METERS, 0.0);
       float topRadius =
-        max(layerTopRadiiMeters[slot] - CARVE_INSET_METERS, 0.0);
-      float center = layerBottomsMeters[slot] - CARVE_SEAM_METERS +
+        max(layerShapes[slot].w - CARVE_INSET_METERS, 0.0);
+      float center = layerShapes[slot].x - CARVE_SEAM_METERS +
         halfHeight;
       carve = min(carve, roundedCappedConeDistance(
         q - vec2(0.0, center),
         bottomRadius,
         halfHeight,
-        min(layerRoundingsMeters[slot], min(bottomRadius, topRadius)),
+        min(layerFinishes[slot].x, min(bottomRadius, topRadius)),
         topRadius
       ));
     }

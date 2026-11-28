@@ -10,7 +10,7 @@ type: plan
   plates (`#artemis-offering`, brushed gold, and `#pepionkh-honey-cake`,
   brushed copper) and `#bolo-formigueiro` while its sprinkles fall. Every
   change is exact, so no cake looks different.
-- Builds on [Plan 21](./21-uniform-budget.md), whose six layer slots and
+- Builds on [Plan 21](../done/21-uniform-budget.md), whose six layer slots and
   packed uniforms it reads, and on the frame budget of
   [Plan 03](../done/03-frame-budget.md), whose frame-time snippet measures
   it.
@@ -154,7 +154,7 @@ plates and the sprinkle drop is lower than Plan 21's baseline.
 
 ## Manual QA
 
-Preconditions: [Plan 21](./21-uniform-budget.md) done, with its frame
+Preconditions: [Plan 21](../done/21-uniform-budget.md) done, with its frame
 time noted in its Audit. From the repo root run `npx serve docs -p 2222`,
 open `http://localhost:2222/#artemis-offering` in Chrome on the M4
 MacBook with the dev tools console open, and hard-reload. Keep the live

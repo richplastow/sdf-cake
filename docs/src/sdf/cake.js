@@ -19,6 +19,10 @@ import { layersChunk } from "./layers.js";
 import { plateChunk } from "./plate.js";
 import { toppingChunk } from "./topping.js";
 
+// A scratch Color that converts a decoration's sRGB colour to the linear
+// channels its look uniform holds, so the per-frame write allocates nothing.
+const scratchColor = new Color();
+
 /** #### The GLSL chunk of the cake's field
  * - Needs the primitives chunk, src/sdf/primitives.js, and Three.js's
  *   `common` chunk, for `PI` and `PI_HALF`, pasted before it. It pastes the
@@ -28,7 +32,7 @@ import { toppingChunk } from "./topping.js";
  *   of them reshapes or recolours the cake with no new shader.
  * - cakeField() returns the distance in metres, negative inside the cake,
  *   and the id of the material at the nearest surface: a layer's slot, 0
- *   to 6, the plate's 7, the topping's 8 or a decoration's, 16 and up,
+ *   to 5, the plate's 7, the topping's 8 or a decoration's, 16 and up,
  *   which the other functions map to the surface's albedo, roughness and
  *   metalness. A layer's albedo and roughness are an inclusion's, ids 50
  *   to 53, where the point hit lies in one; so is a stone plate's, where
@@ -125,7 +129,7 @@ export const cakeChunk = /* glsl */ `
   // the layer's holes are filled: outside the holed layer, on its outer
   // surface or on a cut face alike.
   bool layerHoleFilledAt(vec3 point, int slot) {
-    if (layerHoleFills[slot] <= 0.5) return false;
+    if (layerFinishes[slot].w <= 0.5) return false;
     vec4 crumb = layerCrumbs[slot];
     float plain = layerPlainDistance(point, layerFrameAt(point, slot), slot);
     float holed = holesDistance(point, crumb.y, plain, crumb.x);
@@ -140,7 +144,7 @@ export const cakeChunk = /* glsl */ `
   // crust saturation. Its scorch then darkens it in patches towards
   // its scorch colour, on the outer surface alone.
   vec3 layerCrustedColorAt(vec3 point, int slot) {
-    float crust = layerCrusts[slot];
+    float crust = layerBakes[slot].x;
     vec4 scorch = layerScorches[slot];
     if (crust <= 0.0 && scorch.x <= 0.0) {
       return layerColors[slot];
@@ -156,7 +160,7 @@ export const cakeChunk = /* glsl */ `
     crustColor = mix(
       vec3(dot(crustColor, LUMINANCE_WEIGHTS)),
       crustColor,
-      layerCrustSaturations[slot]
+      layerBakes[slot].y
     );
     color = mix(color, crustColor, crust * outer);
     // Scorch marks, on the outer surface alone.
@@ -165,8 +169,8 @@ export const cakeChunk = /* glsl */ `
         point,
         slot,
         scorch,
-        layerScorchSeeds[slot],
-        layerScorchClusterings[slot]
+        layerBakes[slot].z,
+        layerBakes[slot].w
       );
       color = mix(color, mark.rgb, mark.a * outer);
     }
@@ -295,7 +299,7 @@ export const cakeChunk = /* glsl */ `
     float leastBound = plateBound;
     int firstSlot = -1;
     for (int slot = 0; slot < LAYER_SLOTS; slot++) {
-      if (layerHeightsMeters[slot] <= 0.0 || slot == hidden) continue;
+      if (layerShapes[slot].y <= 0.0 || slot == hidden) continue;
       float bound = layerBoundDistance(q, slot);
       if (bound < leastBound) {
         leastBound = bound;
@@ -398,7 +402,7 @@ export const cakeChunk = /* glsl */ `
       float inclusion = layerInclusionAt(point, slot);
       if (inclusion > 0.0) return inclusionRoughnessOf(inclusion);
       if (layerHoleFilledAt(point, slot)) return HOLE_FILL_ROUGHNESS;
-      return layerRoughnesses[slot];
+      return layerFinishes[slot].y;
     }
     if (materialId < MATERIAL_TOPPING - 0.5) return plateRoughnessAt(point);
     if (materialId < MATERIAL_TOPPING + 0.5) return toppingRoughness;
@@ -417,46 +421,40 @@ export const cakeChunk = /* glsl */ `
  */
 export const createCakeUniforms = () => ({
   biteShare: { value: 0 },
-  decorationColors: {
-    value: Array.from({ length: DECORATION_SLOTS }, () => new Color()),
-  },
   decorationCount: { value: 0 },
-  decorationEmbedsMeters: { value: new Float32Array(DECORATION_SLOTS) },
-  decorationKinds: { value: new Float32Array(DECORATION_SLOTS) },
-  // Four numbers a slot: x, the offset in height and z, in metres, and its
-  // flame, 0 out to 1 lit.
-  decorationOffsets: { value: new Float32Array(4 * DECORATION_SLOTS) },
-  decorationRoughnesses: { value: new Float32Array(DECORATION_SLOTS) },
-  // Nine numbers a slot, its mat3 in column-major order, which r187's
-  // WebGLUniforms passes to uniformMatrix3fv unchanged.
-  decorationRotations: { value: new Float32Array(9 * DECORATION_SLOTS) },
-  decorationScales: { value: new Float32Array(DECORATION_SLOTS) },
+  // Two numbers a slot: its kind id, then its flame, 0 out to 1 lit.
+  decorationKinds: { value: new Float32Array(2 * DECORATION_SLOTS) },
+  // Four numbers a slot: its colour's linear r, g and b, then its
+  // roughness.
+  decorationLooks: { value: new Float32Array(4 * DECORATION_SLOTS) },
+  // Four numbers a slot: x, the offset in height less the embed and z, in
+  // metres, then its scale.
+  decorationPlacements: { value: new Float32Array(4 * DECORATION_SLOTS) },
+  // Four numbers a slot: its rotation as a unit quaternion, x, y, z, w.
+  decorationTurns: { value: new Float32Array(4 * DECORATION_SLOTS) },
   eatenAngleRadians: { value: 0 },
   // The flames' flicker clock, in seconds, which src/main.js advances.
   flameSeconds: { value: 0 },
-  layerBottomRadiiMeters: { value: new Float32Array(LAYER_SLOTS) },
-  layerBottomsMeters: { value: new Float32Array(LAYER_SLOTS) },
+  // Four numbers a slot: its crust, 0 to 1, the crust's saturation, 0 to 1,
+  // its scorch seed and its scorch clustering, 0 to 1.
+  layerBakes: { value: new Float32Array(4 * LAYER_SLOTS) },
   layerColors: {
     value: Array.from({ length: LAYER_SLOTS }, () => new Color()),
   },
   // Four numbers a slot: its hole strength, its hole cell, its inclusion
   // cell and its irregularity, the last three in metres.
   layerCrumbs: { value: new Float32Array(4 * LAYER_SLOTS) },
-  layerHeightsMeters: { value: new Float32Array(LAYER_SLOTS) },
+  // Four numbers a slot: its rounding, in metres, its roughness, its
+  // translucency, 0 to 1, and its hole fill, above 0.5 for filled holes.
+  layerFinishes: { value: new Float32Array(4 * LAYER_SLOTS) },
   // Four numbers a slot: its shares of chips, nuts and raisins, and its rim
   // magenta, 0 to 1. A fourth number rides a vec4, as a vec3 array takes a
   // whole vector a slot anyway, so the rim magenta costs no uniform vector.
   layerInclusionWeights: { value: new Float32Array(4 * LAYER_SLOTS) },
-  layerRoughnesses: { value: new Float32Array(LAYER_SLOTS) },
-  layerRoundingsMeters: { value: new Float32Array(LAYER_SLOTS) },
-  layerTopRadiiMeters: { value: new Float32Array(LAYER_SLOTS) },
-  layerTranslucencies: { value: new Float32Array(LAYER_SLOTS) },
-  layerHoleFills: { value: new Float32Array(LAYER_SLOTS) },
-  layerCrusts: { value: new Float32Array(LAYER_SLOTS) },
-  layerCrustSaturations: { value: new Float32Array(LAYER_SLOTS) },
   layerScorches: { value: new Float32Array(4 * LAYER_SLOTS) },
-  layerScorchSeeds: { value: new Float32Array(LAYER_SLOTS) },
-  layerScorchClusterings: { value: new Float32Array(LAYER_SLOTS) },
+  // Four numbers a slot: its bottom, its height, its bottom radius and its
+  // top radius, all in metres.
+  layerShapes: { value: new Float32Array(4 * LAYER_SLOTS) },
   // Four numbers a slot: its rise, its softness, 0 to 1, and its
   // direction's cosine and sine.
   layerWonkies: { value: new Float32Array(4 * LAYER_SLOTS) },
@@ -554,7 +552,11 @@ export const writeCakeUniforms = (uniforms, values) => {
   }
   uniforms.wonkyRadiusMeters.value = wonkyRadiusOf(layers);
 
+  const bakes = uniforms.layerBakes.value;
   const crumbs = uniforms.layerCrumbs.value;
+  const finishes = uniforms.layerFinishes.value;
+  const scorches = uniforms.layerScorches.value;
+  const shapes = uniforms.layerShapes.value;
   const weights = uniforms.layerInclusionWeights.value;
   const wonkies = uniforms.layerWonkies.value;
   for (let slot = 0; slot < LAYER_SLOTS; slot++) {
@@ -567,44 +569,34 @@ export const writeCakeUniforms = (uniforms, values) => {
       topRadiusMeters,
       0.5 * heightMeters,
     );
-    uniforms.layerBottomRadiiMeters.value[slot] = bottomRadiusMeters;
-    uniforms.layerBottomsMeters.value[slot] = Math.max(layer.bottomMeters, 0);
+    shapes[4 * slot] = Math.max(layer.bottomMeters, 0);
+    shapes[4 * slot + 1] = heightMeters;
+    shapes[4 * slot + 2] = bottomRadiusMeters;
+    shapes[4 * slot + 3] = topRadiusMeters;
+    finishes[4 * slot] = Math.min(
+      Math.max(layer.roundingMeters, 0),
+      greatestRoundingMeters,
+    );
+    finishes[4 * slot + 1] = layer.roughness;
+    finishes[4 * slot + 2] = Math.min(Math.max(layer.translucency, 0), 1);
+    finishes[4 * slot + 3] = layer.holeFill;
+    bakes[4 * slot] = Math.min(Math.max(layer.crust, 0), 1);
+    bakes[4 * slot + 1] = Math.min(Math.max(layer.crustSaturation, 0), 1);
+    bakes[4 * slot + 2] = Math.round(layer.scorchSeed);
+    bakes[4 * slot + 3] = Math.min(Math.max(layer.scorchClustering, 0), 1);
     setColor(uniforms.layerColors.value[slot], layer.color);
     crumbs[4 * slot] = Math.min(Math.max(layer.holeStrength, 0), 1);
     crumbs[4 * slot + 1] = Math.max(layer.holeCellMeters, 0);
     crumbs[4 * slot + 2] = Math.max(layer.inclusionCellMeters, 0);
     crumbs[4 * slot + 3] = Math.max(layer.irregularityMeters, 0);
-    uniforms.layerHeightsMeters.value[slot] = heightMeters;
-    uniforms.layerHoleFills.value[slot] = layer.holeFill;
-    uniforms.layerCrusts.value[slot] = Math.min(Math.max(layer.crust, 0), 1);
-    const scorches = uniforms.layerScorches.value;
     scorches[4 * slot] = Math.min(Math.max(layer.scorch, 0), 1);
     scorches[4 * slot + 1] = Math.max(layer.scorchScale, 0.01);
     scorches[4 * slot + 2] = Math.min(Math.max(layer.scorchVariety, 0), 1);
     scorches[4 * slot + 3] = layer.scorchCoverage;
-    uniforms.layerScorchSeeds.value[slot] = Math.round(layer.scorchSeed);
-    uniforms.layerScorchClusterings.value[slot] = Math.min(
-      Math.max(layer.scorchClustering, 0),
-      1,
-    );
-    uniforms.layerCrustSaturations.value[slot] = Math.min(
-      Math.max(layer.crustSaturation, 0),
-      1,
-    );
     for (let index = 0; index < 3; index++) {
       weights[4 * slot + index] = layer.inclusionWeights[index];
     }
     weights[4 * slot + 3] = Math.min(Math.max(layer.rimMagenta, 0), 1);
-    uniforms.layerRoughnesses.value[slot] = layer.roughness;
-    uniforms.layerRoundingsMeters.value[slot] = Math.min(
-      Math.max(layer.roundingMeters, 0),
-      greatestRoundingMeters,
-    );
-    uniforms.layerTopRadiiMeters.value[slot] = topRadiusMeters;
-    uniforms.layerTranslucencies.value[slot] = Math.min(
-      Math.max(layer.translucency, 0),
-      1,
-    );
     wonkies[4 * slot] = layer.rise;
     wonkies[4 * slot + 1] = Math.min(Math.max(layer.soft, 0), 1);
     wonkies[4 * slot + 2] = layer.wonkyCosine;
@@ -672,32 +664,40 @@ export const writeCakeUniforms = (uniforms, values) => {
 };
 
 /** #### Copies the decorations' values into their uniforms, in place
- * - Each slot's offset holds its x, its animated height offset raised by
- *   its wonky top offset, so decorationCenterOf() seats it on the wonky
- *   top, its z and its flame, 0 out to 1 lit; its scale, the hash's times the
- *   animation's, is clamped at 0.
+ * - Each slot's placement holds its x, its animated height offset raised by
+ *   its wonky top offset and lowered by its embed, so decorationCenterOf()
+ *   seats it on the wonky top, its z and its scale, the hash's times the
+ *   animation's, clamped at 0. Its kinds hold its kind id and its flame,
+ *   0 out to 1 lit; its looks its linear colour and roughness; its turns
+ *   its rotation, a quaternion.
  * - The scatter's shower packs its clock, spread, phase and reach in
  *   metres, which the shader applies to each scattered item at its cue.
  * - Allocates nothing.
  */
 const writeDecorationUniforms = (uniforms, decorations) => {
   const { items, scatter } = decorations;
-  const offsets = uniforms.decorationOffsets.value;
-  const rotations = uniforms.decorationRotations.value;
+  const kinds = uniforms.decorationKinds.value;
+  const looks = uniforms.decorationLooks.value;
+  const placements = uniforms.decorationPlacements.value;
+  const turns = uniforms.decorationTurns.value;
   for (let slot = 0; slot < DECORATION_SLOTS; slot++) {
     const item = items[slot];
-    setColor(uniforms.decorationColors.value[slot], item.color);
-    uniforms.decorationEmbedsMeters.value[slot] = item.embedMeters;
-    uniforms.decorationKinds.value[slot] = item.kindId;
-    offsets[4 * slot] = item.xMeters;
-    offsets[4 * slot + 1] = item.offsetMeters + item.topOffsetMeters;
-    offsets[4 * slot + 2] = item.zMeters;
-    offsets[4 * slot + 3] = item.flame;
-    uniforms.decorationRoughnesses.value[slot] = item.roughness;
-    for (let index = 0; index < 9; index++) {
-      rotations[9 * slot + index] = item.rotation[index];
+    kinds[2 * slot] = item.kindId;
+    kinds[2 * slot + 1] = item.flame;
+    // The shader wants linear channels, as a Color holds them.
+    setColor(scratchColor, item.color);
+    looks[4 * slot] = scratchColor.r;
+    looks[4 * slot + 1] = scratchColor.g;
+    looks[4 * slot + 2] = scratchColor.b;
+    looks[4 * slot + 3] = item.roughness;
+    placements[4 * slot] = item.xMeters;
+    placements[4 * slot + 1] =
+      item.offsetMeters + item.topOffsetMeters - item.embedMeters;
+    placements[4 * slot + 2] = item.zMeters;
+    placements[4 * slot + 3] = Math.max(item.scale, 0);
+    for (let index = 0; index < 4; index++) {
+      turns[4 * slot + index] = item.rotation[index];
     }
-    uniforms.decorationScales.value[slot] = Math.max(item.scale, 0);
   }
   uniforms.decorationCount.value = decorations.count;
 

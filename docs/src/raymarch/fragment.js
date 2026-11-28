@@ -526,7 +526,7 @@ export const raymarchFragmentShader = /* glsl */ `
         spongeShadeTint,
         min(holeStrength / AO_FADE_STRENGTH, 1.0)
       );
-      if (holeStrength > 0.0 && layerHoleFills[slot] <= 0.5) {
+      if (holeStrength > 0.0 && layerFinishes[slot].w <= 0.5) {
         occlusion = mix(
           1.0,
           occlusionAt(normal, point, slot),
@@ -820,16 +820,16 @@ export const raymarchFragmentShader = /* glsl */ `
       );
     } else if (hit.materialId < MATERIAL_PLATE - 0.5) {
       int slot = int(hit.materialId + 0.5);
-      if (layerTranslucencies[slot] > 0.0) {
+      if (layerFinishes[slot].z > 0.0) {
         outgoingLight = throughTranslucent(
           reflectedLight,
           rayDirection,
           hitNormal,
           hitPoint,
           layerColors[slot],
-          layerHeightsMeters[slot],
-          layerHeightsMeters[slot],
-          layerTranslucencies[slot],
+          layerShapes[slot].y,
+          layerShapes[slot].y,
+          layerFinishes[slot].z,
           slot
         );
       }
@@ -838,17 +838,17 @@ export const raymarchFragmentShader = /* glsl */ `
       hit.materialId < MATERIAL_SPRINKLE - 0.5
     ) {
       int slot = int(hit.materialId - MATERIAL_SLOT_FIRST + 0.5);
-      int kind = int(decorationKinds[slot] + 0.5);
+      int kind = int(decorationKinds[slot].x + 0.5);
       float translucency = DECORATION_TRANSLUCENCIES[kind];
       if (translucency > 0.0) {
         float sizeMeters = 2.0 * DECORATION_HALF_HEIGHTS_METERS[kind] *
-          decorationScales[slot];
+          decorationPlacements[slot].w;
         outgoingLight = throughTranslucent(
           reflectedLight,
           rayDirection,
           hitNormal,
           hitPoint,
-          decorationColors[slot],
+          decorationLooks[slot].rgb,
           sizeMeters,
           sizeMeters,
           translucency,

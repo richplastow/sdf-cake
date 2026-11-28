@@ -23,20 +23,21 @@ import { toGlslFloat } from "./decorations.js";
  *   skipped. Its surface is displaced by its irregularity, and its
  *   fractal holes are cut from it beneath a skin, as
  *   src/sdf/crumb.js sets out.
- * - The arrays hold one entry per slot, lengths in metres. `layerCrumbs`
- *   packs a slot's crumb: x its hole strength, 0 to 1, y its hole cell, z
- *   its inclusion cell and w its irregularity's amplitude, in metres;
- *   `layerInclusionWeights` its shares of chips, nuts and raisins in x, y
- *   and z, and its rim magenta, 0 to 1, in w, which the shading reads; and
- *   `layerTranslucencies` its translucency, 0 to 1, which the shading
- *   reads; and `layerHoleFills`, above 0.5 where the layer's holes are
- *   filled, solid, with HOLE_FILL_COLOR rather than cut; and
- *   `layerCrusts`, 0 to 1, how far the layer browns to CRUST_COLOR near
- *   its outer surface, with `layerCrustSaturations` the saturation of
- *   that crust's colour, 0 grey to 1 full, and `layerScorches` its scorch
- *   marks, as scorchAt() in src/sdf/crumb.js unpacks them, with
- *   `layerScorchSeeds` their seed and `layerScorchClusterings` how far
- *   they gather in the middle, 0 to 1.
+ * - The arrays hold one entry per slot, lengths in metres, a number a
+ *   lane of a `vec4`. `layerShapes` packs a slot's x bottom, y height, z
+ *   bottom radius and w top radius; `layerFinishes` its x rounding, y
+ *   roughness, z translucency, 0 to 1, which the shading reads, and w hole
+ *   fill, above 0.5 where the layer's holes are filled, solid, with
+ *   HOLE_FILL_COLOR rather than cut; and `layerBakes` its x crust, 0 to 1,
+ *   how far the layer browns to CRUST_COLOR near its outer surface, y the
+ *   saturation of that crust's colour, 0 grey to 1 full, z its scorch
+ *   marks' seed and w how far they gather in the middle, 0 to 1.
+ *   `layerScorches` packs the marks themselves, as scorchAt() in
+ *   src/sdf/crumb.js unpacks them. `layerCrumbs` packs a slot's crumb: x
+ *   its hole strength, 0 to 1, y its hole cell, z its inclusion cell and w
+ *   its irregularity's amplitude, in metres; and `layerInclusionWeights`
+ *   its shares of chips, nuts and raisins in x, y and z, and its rim
+ *   magenta, 0 to 1, in w, which the shading reads.
  * - The cake's `wonky`, 0 to 1, shapes every layer, as src/cake/wonky.js
  *   sets out: once per sample, wonkyOutlineAt() pulls the outline in or
  *   pushes it out by three hashed harmonics round the cake, scaled by
@@ -61,22 +62,16 @@ import { toGlslFloat } from "./decorations.js";
  *   the smoothed stack's distance in metres, for the topping's coat.
  */
 export const layersChunk = /* glsl */ `
-  uniform float layerBottomRadiiMeters[${LAYER_SLOTS}];
-  uniform float layerBottomsMeters[${LAYER_SLOTS}];
   uniform vec3 layerColors[${LAYER_SLOTS}];
+  // Crust, crust saturation, scorch seed and scorch clustering.
+  uniform vec4 layerBakes[${LAYER_SLOTS}];
   uniform vec4 layerCrumbs[${LAYER_SLOTS}];
-  uniform float layerCrustSaturations[${LAYER_SLOTS}];
-  uniform float layerCrusts[${LAYER_SLOTS}];
-  uniform float layerScorchClusterings[${LAYER_SLOTS}];
-  uniform float layerScorchSeeds[${LAYER_SLOTS}];
-  uniform vec4 layerScorches[${LAYER_SLOTS}];
-  uniform float layerHeightsMeters[${LAYER_SLOTS}];
-  uniform float layerHoleFills[${LAYER_SLOTS}];
+  // Rounding in metres, roughness, translucency and hole fill.
+  uniform vec4 layerFinishes[${LAYER_SLOTS}];
   uniform vec4 layerInclusionWeights[${LAYER_SLOTS}];
-  uniform float layerRoughnesses[${LAYER_SLOTS}];
-  uniform float layerRoundingsMeters[${LAYER_SLOTS}];
-  uniform float layerTopRadiiMeters[${LAYER_SLOTS}];
-  uniform float layerTranslucencies[${LAYER_SLOTS}];
+  uniform vec4 layerScorches[${LAYER_SLOTS}];
+  // Bottom, height, bottom radius and top radius, in metres.
+  uniform vec4 layerShapes[${LAYER_SLOTS}];
   uniform vec4 layerWonkies[${LAYER_SLOTS}];
   uniform float wonky; // 0 perfect to 1 wonkiest
   uniform vec3 wonkyPhasesRadians;
@@ -172,7 +167,7 @@ export const layersChunk = /* glsl */ `
   // it breaks the bound by WONKY_TOP_GRADIENT per unit of wonky, which the
   // march's step factor covers.
   float layerTopOffsetAt(vec2 xz, float lumps, int slot) {
-    float height = layerHeightsMeters[slot];
+    float height = layerShapes[slot].y;
     if (height <= 0.0) return 0.0;
     vec4 wonkies = layerWonkies[slot];
     vec2 across = (xz - WONKY_DOME_OFFSET * wonkyRadiusMeters * wonkies.zw) /
@@ -250,15 +245,15 @@ export const layersChunk = /* glsl */ `
   // its cylinder by the outline's reach and a soft slot's shift, as
   // writeCakeBounds() in src/cake/resolve.js grows the stack's.
   float layerBoundDistance(vec2 q, int slot) {
-    float halfHeight = 0.5 * layerHeightsMeters[slot];
-    float center = layerBottomsMeters[slot] + halfHeight;
+    float halfHeight = 0.5 * layerShapes[slot].y;
+    float center = layerShapes[slot].x + halfHeight;
     float rise = wonky * (WONKY_RISE_METERS + WONKY_LUMP_METERS) *
       float(slot + 1);
     float spread = wonky *
       (WONKY_OUTLINE * wonkyRadiusMeters + WONKY_SHIFT_METERS);
     return max(
       abs(q.y - center) - halfHeight - rise,
-      q.x - max(layerBottomRadiiMeters[slot], layerTopRadiiMeters[slot]) -
+      q.x - max(layerShapes[slot].z, layerShapes[slot].w) -
         spread
     ) - layerCrumbs[slot].w;
   }
@@ -278,21 +273,21 @@ export const layersChunk = /* glsl */ `
   // LAYER_SLOTS - 1 undefined (its section 4.1.9), which no caller passes.
   float layerPlainDistance(vec3 p, vec4 frame, int slot) {
     float halfHeight =
-      0.5 * (layerHeightsMeters[slot] + frame.w - frame.z);
+      0.5 * (layerShapes[slot].y + frame.w - frame.z);
     float plain = roundedCappedConeDistance(
-      vec2(frame.x, p.y - layerBottomsMeters[slot] - frame.z - halfHeight),
-      layerBottomRadiiMeters[slot],
+      vec2(frame.x, p.y - layerShapes[slot].x - frame.z - halfHeight),
+      layerShapes[slot].z,
       halfHeight,
-      layerRoundingsMeters[slot],
-      layerTopRadiiMeters[slot]
+      layerFinishes[slot].x,
+      layerShapes[slot].w
     ) + irregularityAt(p, layerCrumbs[slot].w);
     float softness = layerWonkies[slot].y;
     if (slot > 0 && softness > 0.0) {
       int beneath = slot - 1;
-      float column = frame.y - layerTopRadiiMeters[beneath] -
+      float column = frame.y - layerShapes[beneath].w -
         wonky * WONKY_OOZE_METERS;
       float cut = softness * clamp(
-        layerHeightsMeters[beneath] / LAYER_BLEND_FADE_METERS,
+        layerShapes[beneath].y / LAYER_BLEND_FADE_METERS,
         0.0,
         1.0
       );
@@ -301,7 +296,7 @@ export const layersChunk = /* glsl */ `
         smoothMaxDistance(
           plain,
           column,
-          max(layerRoundingsMeters[slot], MIN_LAYER_BLEND_METERS)
+          max(layerFinishes[slot].x, MIN_LAYER_BLEND_METERS)
         ),
         cut
       );
@@ -316,7 +311,7 @@ export const layersChunk = /* glsl */ `
   // a shadow ray, which treats the crumb as solid, as no light passes
   // through it. It takes the slot's frame, as layerFrameOf() gives it.
   float layerDistance(vec3 p, vec4 frame, int slot, bool isShadowRay) {
-    if (isShadowRay || layerHoleFills[slot] > 0.5) {
+    if (isShadowRay || layerFinishes[slot].w > 0.5) {
       return layerPlainDistance(p, frame, slot);
     }
     vec4 crumb = layerCrumbs[slot];
@@ -359,7 +354,7 @@ export const layersChunk = /* glsl */ `
     vec3 stack
   ) {
     for (int slot = 0; slot < LAYER_SLOTS; slot++) {
-      float height = layerHeightsMeters[slot];
+      float height = layerShapes[slot].y;
       if (height <= 0.0 || slot == hiddenSlot) continue;
       float layer = seedDistance;
       if (slot != seedSlot) {

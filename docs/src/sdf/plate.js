@@ -194,7 +194,7 @@ export const plateChunk = /* glsl */ `
   uniform vec4 plateTexture;
   uniform float plateThicknessMeters;
 
-  // The plate's material id: the first after the layers' slots, 0 to 6.
+  // The plate's material id: the first after the layers' slots, 0 to 5.
   const float MATERIAL_PLATE = 7.0;
 
   // The textures' ids, from src/cake/resolve.js.

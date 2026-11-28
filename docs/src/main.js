@@ -61,6 +61,7 @@ import {
   stepCakeMotion,
 } from "./motion/cake-motion.js";
 import { CAMERA_SPRING, createSpring, stepSpring } from "./motion/spring.js";
+import { uniformVectorsOf } from "./raymarch/uniform-budget.js";
 import { stepColorSchemeBlend } from "./scene/color-scheme.js";
 import { createLights, setLightsForColorScheme } from "./scene/lights.js";
 import { createRaymarchQuad } from "./scene/quad.js";
@@ -755,6 +756,31 @@ const stepCameraFit = (deltaSeconds) => {
   stepSpring(cameraDistance, CAMERA_SPRING, deltaSeconds);
   stepSpring(rigHeight, CAMERA_SPRING, deltaSeconds);
 };
+
+/** #### Logs how many fragment uniform vectors the shader uses, once
+ * - Compiles the scene's one program ahead of the first frame, lists its
+ *   active uniforms and logs the count beside the device's limit, with
+ *   `console.warn()` when it is over. Where the program failed to link,
+ *   Three.js has logged its own error and nothing can be listed, so it
+ *   logs nothing.
+ */
+const logFragmentUniformBudget = () => {
+  renderer.compile(scene, camera);
+  const gl = renderer.getContext();
+  const { program } = renderer.info.programs[0];
+  if (!gl.getProgramParameter(program, gl.LINK_STATUS)) return;
+  const uniforms = [];
+  const count = gl.getProgramParameter(program, gl.ACTIVE_UNIFORMS);
+  for (let index = 0; index < count; index++) {
+    uniforms.push(gl.getActiveUniform(program, index));
+  }
+  const vectors = uniformVectorsOf(uniforms);
+  const limit = renderer.capabilities.maxFragmentUniforms;
+  const message = `Fragment uniforms: ${vectors} of ${limit} vectors`;
+  if (vectors > limit) console.warn(message);
+  else console.info(message);
+};
+logFragmentUniformBudget();
 
 const timer = new Timer();
 timer.connect(document); // no jump after the tab is hidden and shown again

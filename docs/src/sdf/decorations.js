@@ -21,9 +21,9 @@ import { DECORATION_SLOTS } from "../cake/slots.js";
  *   uniform declared before it.
  * - decorationsField() returns the distance in metres, negative inside an
  *   item, and its material id: a slot's, `MATERIAL_SLOT_FIRST` plus its
- *   index, 16 to 39, a sprinkle's 48, a flake's 49, a candle's wick's
- *   `MATERIAL_WICK_FIRST` plus its slot, 64 to 87, or its flame's
- *   `MATERIAL_FLAME_FIRST` plus its slot, 96 to 119. It leaves out the
+ *   index, 16 to 31, a sprinkle's 48, a flake's 49, a candle's wick's
+ *   `MATERIAL_WICK_FIRST` plus its slot, 64 to 79, or its flame's
+ *   `MATERIAL_FLAME_FIRST` plus its slot, 96 to 111. It leaves out the
  *   slot it is given, so a ray refracted into a translucent item can
  *   march to the part beneath.
  * - Each item stands on toppingSurfaceHeight() at its radius, less its
@@ -42,16 +42,16 @@ import { DECORATION_SLOTS } from "../cake/slots.js";
  *   flameRadianceAt() gives the light it emits.
  */
 export const decorationsChunk = /* glsl */ `
-  uniform vec3 decorationColors[${DECORATION_SLOTS}];
   uniform int decorationCount;
-  uniform float decorationEmbedsMeters[${DECORATION_SLOTS}];
-  uniform float decorationKinds[${DECORATION_SLOTS}];
-  // x, the animated height offset and z, in metres, and the flame, 0 out
-  // to 1 lit.
-  uniform vec4 decorationOffsets[${DECORATION_SLOTS}];
-  uniform float decorationRoughnesses[${DECORATION_SLOTS}];
-  uniform mat3 decorationRotations[${DECORATION_SLOTS}];
-  uniform float decorationScales[${DECORATION_SLOTS}];
+  // The kind id, then the flame, 0 out to 1 lit.
+  uniform vec2 decorationKinds[${DECORATION_SLOTS}];
+  // The colour's linear r, g and b, then the roughness.
+  uniform vec4 decorationLooks[${DECORATION_SLOTS}];
+  // x, the animated height offset less the embed and z, in metres, then
+  // the scale.
+  uniform vec4 decorationPlacements[${DECORATION_SLOTS}];
+  // The rotation as a unit quaternion, x, y, z, then w.
+  uniform vec4 decorationTurns[${DECORATION_SLOTS}];
   uniform float flameSeconds; // the flicker clock, in seconds
   uniform float scatterCellMeters;
   uniform vec3 scatterColor;
@@ -240,17 +240,28 @@ export const decorationsChunk = /* glsl */ `
     return nearest;
   }
 
-  // A slot's item's centre, in metres: on toppingSurfaceHeight() at its
-  // radius, less its embed, raised by its offset, its animated offset and
-  // its wonky top offset, which writeCakeUniforms() adds together.
-  vec3 decorationCenterOf(int slot, int kind, float scale) {
-    vec4 offset = decorationOffsets[slot];
-    float halfHeight = DECORATION_HALF_HEIGHTS_METERS[kind] * scale;
+  // A point turned by the inverse of a quaternion, with two cross products
+  // and no trigonometry, after Fabian Giesen's "Rotating a single vector
+  // using a quaternion":
+  // https://fgiesen.wordpress.com/2019/02/09/rotating-a-single-vector-using-a-quaternion/
+  // The inverse of a unit quaternion is its conjugate, whose vector part is
+  // the negated one.
+  vec3 unturnPoint(vec3 v, vec4 turn) {
+    vec3 u = -turn.xyz;
+    vec3 t = 2.0 * cross(u, v);
+    return v + turn.w * t + cross(u, t);
+  }
+
+  // A slot's item's centre, in metres, from its placement: on
+  // toppingSurfaceHeight() at its radius, raised by its height offset,
+  // which writeCakeUniforms() makes the animated offset, the wonky top
+  // offset less the embed, and by half its height at its scale.
+  vec3 decorationCenterOf(vec4 placement, int kind) {
+    float halfHeight = DECORATION_HALF_HEIGHTS_METERS[kind] * placement.w;
     return vec3(
-      offset.x,
-      toppingSurfaceHeight(length(offset.xz)) - decorationEmbedsMeters[slot] +
-        halfHeight + offset.y,
-      offset.z
+      placement.x,
+      toppingSurfaceHeight(length(placement.xz)) + halfHeight + placement.y,
+      placement.z
     );
   }
 
@@ -308,12 +319,13 @@ export const decorationsChunk = /* glsl */ `
   // point's height in it. It is not shaded and lights nothing.
   vec3 flameRadianceAt(float materialId, vec3 point) {
     int slot = int(materialId - MATERIAL_FLAME_FIRST + 0.5);
-    float scale = decorationScales[slot];
-    vec3 center = decorationCenterOf(slot, CANDLE_KIND, scale);
+    vec4 placement = decorationPlacements[slot];
+    float scale = placement.w;
+    vec3 center = decorationCenterOf(placement, CANDLE_KIND);
     // A flame is hit only at a scale and a flame above 0, and its half
     // height never falls below half its full one, so neither divides by 0.
-    vec3 local = (point - center) * decorationRotations[slot] / scale;
-    vec4 shape = flameShapeOf(slot, decorationOffsets[slot].w);
+    vec3 local = unturnPoint(point - center, decorationTurns[slot]) / scale;
+    vec4 shape = flameShapeOf(slot, decorationKinds[slot].y);
     float height = clamp(
       (local.y - shape.y + shape.w) / (2.0 * shape.w),
       0.0,
@@ -329,8 +341,8 @@ export const decorationsChunk = /* glsl */ `
   // the slab. Each slot is skipped where its bounding sphere, or first its
   // bounding cylinder, is no nearer than the nearest item so far, so the
   // field is that of every item evaluated. A slot's point is turned into
-  // the item's frame by the transpose of its rotation, p * M in GLSL, and
-  // its scale, uniform, multiplies the distance back. The slot hiddenSlot
+  // the item's frame by the inverse of its rotation, unturnPoint(), and its
+  // scale, uniform, multiplies the distance back. The slot hiddenSlot
   // is left out; any number outside 0 to DECORATION_SLOTS - 1 hides none.
   // A shadow ray reads every flame as out, as a flame casts no shadow, and
   // evaluates the items outside the slab too: the soft shadow reads the
@@ -348,16 +360,17 @@ export const decorationsChunk = /* glsl */ `
     vec2 nearest = vec2(NO_SURFACE_METERS, MATERIAL_SLOT_FIRST);
     for (int i = 0; i < DECORATION_SLOTS; i++) {
       if (i >= decorationCount) break;
-      float scale = decorationScales[i];
+      vec4 placement = decorationPlacements[i];
+      float scale = placement.w;
       if (scale <= 0.0 || i == hiddenSlot) continue;
-      int kind = int(decorationKinds[i] + 0.5);
-      vec4 offset = decorationOffsets[i];
+      vec2 kinds = decorationKinds[i];
+      int kind = int(kinds.x + 0.5);
       float reach = DECORATION_REACHES_METERS[kind] * scale;
-      if (length(p.xz - offset.xz) - reach >= nearest.x) continue;
+      if (length(p.xz - placement.xz) - reach >= nearest.x) continue;
 
-      vec3 toPoint = p - decorationCenterOf(i, kind, scale);
+      vec3 toPoint = p - decorationCenterOf(placement, kind);
       if (length(toPoint) - reach >= nearest.x) continue;
-      vec3 local = toPoint * decorationRotations[i] / scale;
+      vec3 local = unturnPoint(toPoint, decorationTurns[i]) / scale;
       vec2 item = vec2(
         decorationKindDistance(kind, local),
         MATERIAL_SLOT_FIRST + float(i)
@@ -368,7 +381,7 @@ export const decorationsChunk = /* glsl */ `
         vec2 crown = candleCrownDistance(
           local,
           i,
-          isShadowRay ? 0.0 : offset.w
+          isShadowRay ? 0.0 : kinds.y
         );
         if (crown.x < item.x) item = crown;
       }
@@ -396,7 +409,7 @@ export const decorationsChunk = /* glsl */ `
     if (materialId > MATERIAL_FLAME_FIRST - 0.5) return FLAME_BASE_COLOR;
     if (materialId > MATERIAL_WICK_FIRST - 0.5) return WICK_COLOR;
     if (materialId < MATERIAL_SPRINKLE - 0.5) {
-      return decorationColors[int(materialId - MATERIAL_SLOT_FIRST + 0.5)];
+      return decorationLooks[int(materialId - MATERIAL_SLOT_FIRST + 0.5)].rgb;
     }
     if (materialId < MATERIAL_FLAKE - 0.5) {
       int index = int(
@@ -412,9 +425,7 @@ export const decorationsChunk = /* glsl */ `
   float decorationRoughnessOf(float materialId) {
     if (materialId > MATERIAL_WICK_FIRST - 0.5) return WICK_ROUGHNESS;
     if (materialId < MATERIAL_SPRINKLE - 0.5) {
-      return decorationRoughnesses[
-        int(materialId - MATERIAL_SLOT_FIRST + 0.5)
-      ];
+      return decorationLooks[int(materialId - MATERIAL_SLOT_FIRST + 0.5)].w;
     }
     return DECORATION_ROUGHNESSES[int(scatterKind + 0.5)];
   }

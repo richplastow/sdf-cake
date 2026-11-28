@@ -184,7 +184,7 @@ export const SPRINKLE_PALETTE = [
  * @param recipe A recipe, as src/cake/recipes.js holds them.
  * @returns The slots, each its `color`, `cueFraction` (0 up to 1, its share
  *   of a scatter in time), `embedMeters`, `footprintMeters`, `kindId`,
- *   `rotation` (nine numbers, column-major), `roughness`, `scale`,
+ *   `rotation` (a unit quaternion, `[x, y, z, w]`), `roughness`, `scale`,
  *   `topOffsetMeters`, `xMeters` and `zMeters`.
  */
 export const placeDecorations = (recipe) => {
@@ -377,7 +377,7 @@ const lowbias32 = (value) => {
  *   its tilt about Z, with no tilt about X, and its yaw to the point's
  *   `yawRadians`, or 0.
  * - Its rotation is the yaw about Y after the tilts about X and then Z,
- *   `Ry × Rx × Rz`, as nine numbers in column-major order.
+ *   `Ry × Rx × Rz`, as a unit quaternion, `[x, y, z, w]`.
  */
 const placeItem = (
   crownRadiusMeters,
@@ -449,27 +449,31 @@ const placeItem = (
   };
 };
 
-/** #### Gives the rotation `Ry × Rx × Rz`, column-major, as nine numbers
+/** #### Gives the rotation `Ry × Rx × Rz` as a unit quaternion
  * - The yaw about Y applied last, after the tilt about X and, first, the
- *   tilt about Z; as Three.js's Matrix3 `elements` and GLSL hold a mat3.
+ *   tilt about Z: the Hamilton product `qy * qx * qz`, each factor its
+ *   axis's sine of half the angle and, last, the cosine.
+ * - Returns `[x, y, z, w]`. A rotation matrix `R` of the same angles, as
+ *   Three.js's Matrix3 `elements` hold it, takes a point `v` to `R v`;
+ *   this quaternion does the same by Hamilton's `q v q*`.
  */
 const rotationOf = (tiltXRadians, tiltZRadians, yawRadians) => {
-  const cx = Math.cos(tiltXRadians);
-  const sx = Math.sin(tiltXRadians);
-  const cy = Math.cos(yawRadians);
-  const sy = Math.sin(yawRadians);
-  const cz = Math.cos(tiltZRadians);
-  const sz = Math.sin(tiltZRadians);
-  // Ry × Rx, row by row, then times Rz.
-  const a = [
-    [cy, sy * sx, sy * cx],
-    [0, cx, -sx],
-    [-sy, cy * sx, cy * cx],
+  const sx = Math.sin(0.5 * tiltXRadians);
+  const cx = Math.cos(0.5 * tiltXRadians);
+  const sy = Math.sin(0.5 * yawRadians);
+  const cy = Math.cos(0.5 * yawRadians);
+  const sz = Math.sin(0.5 * tiltZRadians);
+  const cz = Math.cos(0.5 * tiltZRadians);
+  // qy * qx: qy is (0, sy, 0, cy) and qx is (sx, 0, 0, cx).
+  const x = cy * sx;
+  const y = sy * cx;
+  const z = -sy * sx;
+  const w = cy * cx;
+  // Then times qz, (0, 0, sz, cz).
+  return [
+    x * cz + y * sz,
+    -x * sz + y * cz,
+    z * cz + w * sz,
+    -z * sz + w * cz,
   ];
-  const rows = a.map(([r0, r1, r2]) => [
-    r0 * cz + r1 * sz,
-    -r0 * sz + r1 * cz,
-    r2,
-  ]);
-  return [0, 1, 2].flatMap((column) => rows.map((row) => row[column]));
 };

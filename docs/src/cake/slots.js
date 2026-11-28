@@ -7,6 +7,6 @@
 // The most countable decorations a cake can hold: the length of every slot
 // array the decorations' uniforms take. No recipe's countable total may
 // pass it.
-export const DECORATION_SLOTS = 24;
+export const DECORATION_SLOTS = 16;
 // The most layers a cake can hold.
-export const LAYER_SLOTS = 7;
+export const LAYER_SLOTS = 6;

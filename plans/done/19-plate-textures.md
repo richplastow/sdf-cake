@@ -28,7 +28,7 @@ type: plan
   and about 405 with Three.js's own, past WebGL 2's guaranteed
   `MAX_FRAGMENT_UNIFORM_VECTORS` of 224, which the M4's driver exceeds;
   this plan adds 4. The
-  [uniform budget backlog item](../todo/21-uniform-budget.md) holds
+  [uniform budget backlog item](./21-uniform-budget.md) holds
   the fix.
 
 ## Decisions
@@ -479,7 +479,7 @@ every candle animating after the first cut, which the Lead Developer
 judged “pretty good”, and stayed acceptable through the refinements. The
 fragment shader’s uniforms were already past WebGL 2’s guaranteed 224
 vectors before this plan (see the
-[uniform budget backlog item](../todo/21-uniform-budget.md)); the
+[uniform budget backlog item](./21-uniform-budget.md)); the
 refinements added none.
 
 ## Audit

@@ -616,7 +616,7 @@ const copyPart = (part) => ({
 });
 
 /** #### Creates one decoration's state and values, empty
- * - Its `rotation` is nine numbers, column-major; its `color`, sRGB
+ * - Its `rotation` is a unit quaternion, x, y, z, w; its `color`, sRGB
  *   channels; its `topOffsetMeters`, the wonky top's offset at its point,
  *   as placed. The scatter uses the same shape, with `cellMeters` and its
  *   shower's four numbers.
@@ -637,7 +637,7 @@ const createItem = () => ({
   phase: ITEM_EMPTY,
   reachMeters: 0,
   restScale: 0,
-  rotation: [1, 0, 0, 0, 1, 0, 0, 0, 1],
+  rotation: [0, 0, 0, 1],
   roughness: 0,
   scale: 0,
   showerClock: 0,
@@ -718,7 +718,7 @@ const installDecorations = (
     item.topOffsetMeters = placed.topOffsetMeters;
     item.xMeters = placed.xMeters;
     item.zMeters = placed.zMeters;
-    for (let index = 0; index < 9; index++) {
+    for (let index = 0; index < 4; index++) {
       item.rotation[index] = placed.rotation[index];
     }
     for (let index = 0; index < COLOR_CHANNELS.length; index++) {
