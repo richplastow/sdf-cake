@@ -21,9 +21,12 @@
  * once the slider has returned to the first step or a walk back has been
  * made. The reveal slider up the right, Up and Down take the cake
  * apart part by part, Space stops and starts the turntable, and Escape
- * hides and shows the controls. Cmd + Ctrl + T (Ctrl + Alt + T off Apple
- * devices) cycles the colour scheme, System, Light, Dark, kept in
- * `localStorage`. Each presentation cake with a script,
+ * hides and shows the controls. T cycles the colour scheme, System, Light,
+ * Dark, kept in `localStorage`. The round Menu button at the top left, H and
+ * ? open a modal Help and Settings dialog, which X closes, holding the same
+ * three settings, the colour scheme, the turntable and the controls, as
+ * toggles; the tour is paused while it is open. Each presentation cake with
+ * a script,
  * src/tour/scripts.js, captions where its sliders are, and autoplays,
  * src/tour/autoplay.js: the visitor's own arrow or slider pauses it, and the
  * Play/Pause button at the top right, or the P key, resumes it. There the
@@ -143,6 +146,7 @@ import { connectCaption } from "./ui/caption.js";
 import { connectControlsToggle } from "./ui/controls-toggle.js";
 import { connectDialogs } from "./ui/dialogs.js";
 import { connectFavicon } from "./ui/favicon.js";
+import { connectHelpDialog } from "./ui/help-dialog.js";
 import { connectKeys } from "./ui/keys.js";
 import {
   createLoadingState,
@@ -310,17 +314,23 @@ darkScheme.addEventListener("change", (event) => {
 });
 setLightsForColorScheme(lights, colorSchemeBlend, quad.material.uniforms);
 
-/** #### Steps the colour scheme's mode: System, Light, Dark, System
+/** #### Sets the colour scheme's mode
  * - Writes the mode to `<html>` and to `localStorage`, which may fail
- *   silently, so the cycle then holds for the session only. The lights
+ *   silently, so the choice then holds for the session only. The lights
  *   fade to the new scheme in the animation loop.
+ * @param mode The mode, `"system"`, `"light"` or `"dark"`.
  */
-const cycleColorScheme = () => {
-  colorSchemeMode = nextColorSchemeMode(colorSchemeMode);
+const setColorSchemeMode = (mode) => {
+  colorSchemeMode = mode;
   document.documentElement.dataset.colorScheme = colorSchemeMode;
   isLightScheme = isLightSchemeOf(colorSchemeMode, darkScheme.matches);
   syncThemeColor();
   saveColorSchemeMode(() => localStorage, colorSchemeMode);
+};
+
+/** Steps the colour scheme's mode: System, Light, Dark, System. */
+const cycleColorScheme = () => {
+  setColorSchemeMode(nextColorSchemeMode(colorSchemeMode));
 };
 
 /** #### Compiles the shader before the first frame, and logs its budget
@@ -1054,10 +1064,21 @@ const sliders = connectSliders(controls, {
     if (guess !== null) noteRevealByVisitor(guess);
   },
 });
+// Checks the Help and Settings modal's radios for the app's settings.
+const syncHelpDialog = () => {
+  helpDialog.sync({
+    controlsShown: controlsToggle.areControlsShown(),
+    schemeMode: colorSchemeMode,
+    turntableOn: isTurntableOn,
+  });
+};
 // The arrow keys on the welcome page and the interludes are gated here,
 // since src/ui/keys.js cancels them before any dialog sees them.
 connectKeys({
+  isModalOpen: () => helpDialog.isOpen(),
+  onDismiss: () => helpDialog.close(),
   onDown: () => revealByVisitor(-1),
+  onHelp: () => helpDialog.open(),
   onLeft: () => {
     arrows.pressPrevious();
     goLeft();
@@ -1074,15 +1095,31 @@ connectKeys({
     arrows.pressNext();
     goRight();
   },
-  onSchemeCycle: cycleColorScheme,
+  onSchemeCycle: () => {
+    cycleColorScheme();
+    syncHelpDialog();
+  },
   onSpace: () => {
     isTurntableOn = !isTurntableOn;
+    syncHelpDialog();
   },
   onUp: () => revealByVisitor(1),
 });
 const tooltip = connectTooltip(controls);
 // The same test the CSS uses to show a prompt's touch wording.
 const touchScreen = matchMedia("(hover: none) and (pointer: coarse)");
+// The Help and Settings modal's radios call the same code as their keys.
+const helpDialog = connectHelpDialog({
+  isTouch: () => touchScreen.matches,
+  onClose: tooltip.hide,
+  onControlsChange: (shown) => controlsToggle.setControlsShown(shown),
+  onOpen: tooltip.hide,
+  onSchemeChange: setColorSchemeMode,
+  onTurntableChange: (on) => {
+    isTurntableOn = on;
+  },
+  tooltip,
+});
 const arrows = connectCakeArrows(controls, {
   isTouch: () => touchScreen.matches,
   onNext: goRight,
@@ -1112,7 +1149,8 @@ playButton.setProgressMarkers(timeline === null ? [] : timeline.markers);
 showPageControls("other");
 showSliders();
 writeHash();
-connectControlsToggle();
+const controlsToggle = connectControlsToggle({ onChange: syncHelpDialog });
+syncHelpDialog();
 // The viewer editing the hash in the URL starts a transition to the page
 // it names; history.replaceState() fires no `hashchange`, so the tour's
 // own writes never reach here.
@@ -1206,7 +1244,11 @@ timer.connect(document); // no jump after the tab is hidden and shown again
 const renderFrame = (timestampMs) => {
   timer.update(timestampMs);
   const deltaSeconds = timer.getDelta();
-  const easeStep = deltaSeconds / TURNTABLE_EASE_SECONDS;
+  // The Help and Settings modal pauses all that moves by itself: the colour
+  // scheme's blend, the favicon, the render scale and the loading screen
+  // keep real time, so a change made in the modal still shows behind it.
+  const pausedDeltaSeconds = helpDialog.isOpen() ? 0 : deltaSeconds;
+  const easeStep = pausedDeltaSeconds / TURNTABLE_EASE_SECONDS;
   turntableShare = isTurntableOn
     ? Math.min(turntableShare + easeStep, 1)
     : Math.max(turntableShare - easeStep, 0);
@@ -1215,7 +1257,7 @@ const renderFrame = (timestampMs) => {
     // out by smoothstep as Space stops and starts it.
     const s = turntableShare;
     const turnRadians =
-      IDLE_TURN_RADIANS_PER_SECOND * s * s * (3 - 2 * s) * deltaSeconds;
+      IDLE_TURN_RADIANS_PER_SECOND * s * s * (3 - 2 * s) * pausedDeltaSeconds;
     idleYawRadians = (idleYawRadians - turnRadians) % FULL_TURN_RADIANS;
   }
   // The flames flicker even while the cake is held, and stand still under
@@ -1223,11 +1265,11 @@ const renderFrame = (timestampMs) => {
   if (!reducedMotion.matches) {
     const flameSeconds = quad.material.uniforms.flameSeconds;
     flameSeconds.value =
-      (flameSeconds.value + deltaSeconds) % FLAME_CLOCK_WRAP_SECONDS;
+      (flameSeconds.value + pausedDeltaSeconds) % FLAME_CLOCK_WRAP_SECONDS;
   }
   // The guess flow steps the reveal slider up by itself, never as the
   // visitor, and shows the prompt it calls for.
-  if (guess !== null && stepGuess(guess, deltaSeconds, revealStop)) {
+  if (guess !== null && stepGuess(guess, pausedDeltaSeconds, revealStop)) {
     stepReveal(1);
   }
   // Autoplay moves the sliders through the setters, never as the visitor,
@@ -1236,7 +1278,7 @@ const renderFrame = (timestampMs) => {
     const move = stepAutoplay(
       autoplay,
       script.beats,
-      deltaSeconds,
+      pausedDeltaSeconds,
       eatenStep,
       revealStop,
     );
@@ -1277,11 +1319,11 @@ const renderFrame = (timestampMs) => {
   );
   setLightsForColorScheme(lights, colorSchemeBlend, quad.material.uniforms);
   favicon.step(deltaSeconds);
-  stepCakeMotion(motion, transitionTimeScale * deltaSeconds);
+  stepCakeMotion(motion, transitionTimeScale * pausedDeltaSeconds);
   writeCakeUniforms(quad.material.uniforms, motion.values);
-  stepCameraFit(transitionTimeScale * deltaSeconds);
-  stepViewReset(deltaSeconds, viewReset, view);
-  stepPanSnapback(deltaSeconds);
+  stepCameraFit(transitionTimeScale * pausedDeltaSeconds);
+  stepViewReset(pausedDeltaSeconds, viewReset, view);
+  stepPanSnapback(pausedDeltaSeconds);
   placeView();
   // The render scale follows the frame time once the loading screen has
   // begun to fade, so the first draw's stall never counts. Setting the

@@ -49,7 +49,26 @@
       <symbol id="previous-track-icon" viewBox="0 0 24 24">
         <path d="M18 5l-7 7 7 7M12 5l-7 7 7 7" />
       </symbol>
+      <!-- The Menu icon, a hamburger: three equal bars. Drawn by the Menu
+           button and by the welcome dialog's tip. -->
+      <symbol id="menu-icon" viewBox="0 0 24 24">
+        <path d="M4 6h16" />
+        <path d="M4 12h16" />
+        <path d="M4 18h16" />
+      </symbol>
     </svg>
+    <button
+      class="cake-arrow bouncy menu-button"
+      type="button"
+      id="menu-button"
+      aria-label="Help and settings"
+    >
+      <span class="bouncy-face">
+        <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+          <use href="#menu-icon" />
+        </svg>
+      </span>
+    </button>
     <div class="controls">
       <div class="previous-track" hidden>
         <button
@@ -138,7 +157,13 @@
         </span>
       </button>
     </div>
-    <div class="tooltip" id="tooltip" role="tooltip" hidden></div>
+    <div
+      class="tooltip"
+      id="tooltip"
+      role="tooltip"
+      popover="manual"
+      hidden
+    ></div>
     <div class="caption" role="status" hidden>
       <h2 data-caption-title></h2>
       <p data-caption-text></p>
@@ -282,24 +307,141 @@
         <span data-input="touch">To go back, tap the left arrow</span>
       </p>
     </div>
+    <dialog class="help-dialog" aria-labelledby="menu-button">
+      <button
+        class="cake-arrow bouncy help-dismiss"
+        type="button"
+        aria-label="Dismiss"
+        autofocus
+      >
+        <span class="bouncy-face">
+          <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+            <path d="M6 6l12 12" />
+            <path d="M18 6L6 18" />
+          </svg>
+        </span>
+      </button>
+      <div class="help-body">
+        <h2>Help</h2>
+        <p data-input="keyboard">
+          Use the keyboard and mouse to explore the cakes.
+        </p>
+        <ul data-input="keyboard">
+          <li>
+            Up <kbd class="key-cap">&#x2B06;&#xFE0E;</kbd> and Down
+            <kbd class="key-cap">&#x2B07;&#xFE0E;</kbd> build the cake layer by
+            layer.
+          </li>
+          <li>
+            Left <kbd class="key-cap">&#x25C0;&#xFE0E;</kbd> and Right
+            <kbd class="key-cap">&#x25B6;&#xFE0E;</kbd> eat it, and Right walks
+            on to the next cake at the end.
+          </li>
+          <li>
+            <kbd class="key-cap">&#x21E7;</kbd> + Left
+            <kbd class="key-cap">&#x25C0;&#xFE0E;</kbd> goes back a cake from
+            any step.
+          </li>
+          <li>
+            <kbd class="key-cap" data-key="p">p</kbd> plays and pauses the
+            presentation.
+          </li>
+          <li>
+            Drag to orbit the cake, Shift + drag to pan, scroll or pinch to
+            zoom, and double-click to reset the view.
+          </li>
+        </ul>
+        <p data-input="touch">
+          Drag the vertical slider up and down to build the cake layer by layer.
+          Drag the Eaten slider along the bottom, or tap the left and right
+          arrows, to eat it and walk between cakes. Drag with one finger to
+          orbit the cake, drag with two fingers to pan, and pinch to zoom.
+        </p>
+        <h2>Settings</h2>
+        <fieldset class="setting">
+          <legend>Theme</legend>
+          <div class="setting-row">
+            <div class="segmented">
+              <label>
+                <input type="radio" name="theme" value="system" />
+                <span>Auto</span>
+              </label>
+              <label>
+                <input type="radio" name="theme" value="light" />
+                <span>Light</span>
+              </label>
+              <label>
+                <input type="radio" name="theme" value="dark" />
+                <span>Dark</span>
+              </label>
+          </div>
+            <span class="hint" data-input="keyboard">
+              Press <kbd class="key-cap">t</kbd>
+            </span>
+          </div>
+        </fieldset>
+        <fieldset class="setting">
+          <legend>Turntable</legend>
+          <div class="setting-row">
+            <div class="segmented">
+              <label>
+                <input type="radio" name="turntable" value="on" />
+                <span>On</span>
+              </label>
+              <label>
+                <input type="radio" name="turntable" value="off" />
+                <span>Off</span>
+              </label>
+            </div>
+            <span class="hint" data-input="keyboard">
+              Press <kbd class="key-cap">space</kbd>
+            </span>
+          </div>
+        </fieldset>
+        <fieldset class="setting">
+          <legend>Sliders and buttons</legend>
+          <div class="setting-row">
+            <div class="segmented">
+              <label>
+                <input type="radio" name="controls" value="show" />
+                <span>Show</span>
+              </label>
+              <label>
+                <input type="radio" name="controls" value="hide" />
+                <span>Hide</span>
+              </label>
+            </div>
+            <span class="hint" data-input="keyboard">
+              Press <kbd class="key-cap">escape</kbd>
+            </span>
+          </div>
+        </fieldset>
+      </div>
+    </dialog>
     <dialog class="tour-dialog" data-page="welcome">
       <h1>Happy International Cake Day!</h1>
       <h2>So let’s start with… ‘Guess the cake!’</h2>
-      <p data-input="keyboard">
-        Up ↑ and Down ↓ build the cake layer by layer. Left ← and Right
-        → eat it, and Right walks on to the next cake at the end. Shift +
-        Left ← goes back a cake from any step. Space stops and starts the
-        turntable, P plays and pauses the presentation, and Escape hides the
-        controls. Command + Ctrl + T (Ctrl + Alt + T on Windows and Linux)
-        cycles the colours through System, Light and Dark. Drag to orbit the
-        cake, Shift + drag to pan, scroll or pinch to zoom, and double-click
-        to reset the view.
-      </p>
-      <p data-input="touch">
-        Drag the vertical slider up and down to build the cake layer by layer.
-        Drag the Eaten slider along the bottom, or tap the left and right
-        arrows, to eat it and walk between cakes. Drag with one finger to
-        orbit the cake, drag with two fingers to pan, and pinch to zoom.
+      <p>
+        <span data-input="keyboard">
+          For help and settings, press <kbd class="key-cap">h</kbd>
+          <br>
+          or click the
+          <span class="inline-button" role="img" aria-label="menu">
+            <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+              <use href="#menu-icon" />
+            </svg>
+          </span>
+          button at the top left.
+        </span>
+        <span data-input="touch">
+          For help and settings, tap the
+          <span class="inline-button" role="img" aria-label="menu">
+            <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+              <use href="#menu-icon" />
+            </svg>
+          </span>
+          button at the top left.
+        </span>
       </p>
       <button type="button" class="bouncy text-button">
         <span class="bouncy-face">Feed me cake!</span>

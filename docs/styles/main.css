@@ -152,9 +152,39 @@
   --inline-button-icon-size: 1em;
   --inline-button-margin-inline: 0.15em;
   --inline-button-size: 1.75em;
-  /* the one tooltip beside the four circular buttons: a small panel in
-     the page's colours with a pointer to the button */
+  /* the Help and Settings modal, opened by the Menu button: it fades and
+     grows in with no overshoot, and fades and shrinks out, from a point
+     near the button, over a scrim that dims the page behind it and fades
+     in and out more slowly */
+  --help-close-duration: 0.2s;
+  --help-dismiss-gap: 0.5rem; /* between the text column and the button */
+  --help-heading-font-size: 0.875rem;
+  --help-list-gap: 0.375rem; /* between a list's items */
+  --help-open-duration: 0.4s;
+  --help-origin: 15% 14%; /* left, top, of the panel's own box */
+  --help-scrim-close-duration: 0.4s;
+  /* the page's own colour at 70% opacity, so the panel's edge shows */
+  --help-scrim-color: color-mix(in srgb, var(--page-color) 70%, transparent);
+  --help-scrim-open-duration: 0.8s;
+  --help-start-scale: 0.7; /* its size before it grows, of 1 */
+  /* the modal's segmented toggles: native radios drawn as a capsule of
+     options, the checked one filled */
+  --segment-border-color: light-dark(#bbbbbb, #555555);
+  --segment-border-width: 1px;
+  --segment-checked-background: CanvasText;
+  --segment-checked-color: Canvas;
+  --segment-focus-width: 3px;
+  --segment-min-height: 2.5rem; /* a touch target */
+  --segment-padding-inline: 1rem;
+  --segment-transition-duration: 0.15s;
+  --setting-gap: 0.5rem; /* between a toggle and its hint, and a legend */
+  /* the one tooltip beside the circular buttons: a small panel in the
+     page's colours with a pointer to the button */
+  --tooltip-background: light-dark(#181818, #eeeeee); /* the page's, reversed */
+  --tooltip-color: light-dark(#ffffff, #000000);
   --tooltip-font-size: 0.875rem;
+  /* the hint's grey, on the reversed ground */
+  --tooltip-hint-color: light-dark(#a0a0a0, #606060);
   --tooltip-gap: 0.75rem; /* from the button to the tooltip's box */
   --tooltip-gutter: 0.5rem; /* the least from the box to the viewport */
   --tooltip-hidden-scale: 0.7; /* its size when hidden, a fraction of 1 */
@@ -164,6 +194,7 @@
   --tooltip-max-width: 16rem;
   --tooltip-overshoot-scale: 1.1; /* the bounce past 1 on showing */
   --tooltip-padding: 0.5rem 0.75rem;
+  --tooltip-radius: calc(var(--panel-radius) / 2); /* half a panel's */
   --tooltip-pointer-size: 0.5rem; /* the triangle's depth */
   --tooltip-show-duration: 0.3s; /* fade in and bounce */
   --eaten-length: 40vw; /* the eaten slider's length, at least 12rem */
@@ -531,8 +562,20 @@ body {
 }
 
 /*
+ * The Menu button, src/ui/help-dialog.js: fixed at the top left, opposite
+ * the Play/Pause button, and outside the controls, so Escape and the
+ * controls setting never hide it and a touch screen can always reopen the
+ * Help and Settings modal. The `.cake-arrow` rules draw and grey it.
+ */
+.menu-button {
+  position: fixed;
+  top: max(var(--play-button-offset), env(safe-area-inset-top));
+  left: max(var(--controls-inset), env(safe-area-inset-left));
+}
+
+/*
  * The Previous Track button's slot, src/ui/previous-track.js: fixed at the
- * top left, opposite the Play/Pause button, clear of the caption at the
+ * top left, directly below the Menu button, clear of the caption at the
  * bottom on a narrow screen, out of the toolbar's flow. The slot, not the
  * button, fades and scales, since the button's `scale` is the hover
  * bounce's. `data-state` is `showing` or `hiding` while it animates, and
@@ -540,7 +583,10 @@ body {
  */
 .previous-track {
   position: fixed;
-  top: max(var(--play-button-offset), env(safe-area-inset-top));
+  top: calc(
+    max(var(--play-button-offset), env(safe-area-inset-top)) +
+      var(--cake-arrow-size) + var(--controls-gap)
+  );
   left: max(var(--controls-inset), env(safe-area-inset-left));
   transform-origin: center;
 }
@@ -769,6 +815,221 @@ body {
 }
 
 /*
+ * The Help and Settings modal, src/ui/help-dialog.js: opened with
+ * `showModal()`, so the page behind is inert, and centred in the viewport
+ * by a fixed box with auto margins. Its backdrop is a 70%-opaque scrim
+ * that veils the page behind in its own colour, so the
+ * panel reads clearly; the scrim is unblurred and still shows a change of
+ * theme or controls live. The panel looks as the
+ * tour's dialogs do, with no blur behind it; it fits down to a viewport
+ * 300px wide, and scrolls inside itself when the viewport is too short.
+ * `data-state` is `showing` or `hiding` while it animates, growing from
+ * and shrinking to a point near the Menu button.
+ */
+.help-dialog {
+  position: fixed;
+  inset: 0;
+  box-sizing: border-box;
+  inline-size: min(
+    var(--dialog-max-width) + 2 * var(--panel-padding),
+    100% - 2 * var(--dialog-gutter)
+  );
+  max-inline-size: none;
+  max-block-size: calc(100dvh - 2 * var(--dialog-gutter));
+  margin: auto;
+  padding: 0; /* the scrolling `.help-body` pads, so its scrollbar sits at
+                 the panel's edge */
+  overflow: hidden;
+  border: none;
+  border-radius: var(--panel-radius);
+  background-color: var(--panel-background);
+  color: var(--panel-color);
+  text-align: left;
+  transform-origin: var(--help-origin);
+}
+
+/* Open, the panel stacks its text, which scrolls, and so lets the dismiss
+   button, pinned to the panel's corner, stay put. */
+.help-dialog[open] {
+  display: flex;
+  flex-direction: column;
+}
+
+.help-body {
+  min-block-size: 0;
+  padding: var(--panel-padding);
+  /* a column at the right that no text enters, for the pinned button */
+  padding-inline-end: calc(
+    var(--panel-padding) + var(--cake-arrow-size) + var(--help-dismiss-gap)
+  );
+  overflow-y: auto;
+}
+
+.help-dismiss {
+  position: absolute;
+  inset-block-start: var(--panel-padding);
+  inset-inline-end: var(--panel-padding);
+}
+
+.help-dialog::backdrop {
+  background: var(--help-scrim-color);
+}
+
+.help-dialog[data-state="hiding"] {
+  pointer-events: none;
+}
+
+/* The scrim only fades, whatever the motion setting. */
+.help-dialog[data-state="showing"]::backdrop {
+  animation: tooltip-fade-in var(--help-scrim-open-duration) ease-out forwards;
+}
+
+.help-dialog[data-state="hiding"]::backdrop {
+  animation: tooltip-fade-out var(--help-scrim-close-duration) ease-in forwards;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .help-dialog[data-state="showing"] {
+    animation: help-show var(--help-open-duration) ease-out forwards;
+  }
+
+  .help-dialog[data-state="hiding"] {
+    animation: help-hide var(--help-close-duration) ease-in forwards;
+  }
+}
+
+/* Reduced motion: the modal only fades, with no change of size. */
+@media (prefers-reduced-motion: reduce) {
+  .help-dialog[data-state="showing"] {
+    animation: tooltip-fade-in var(--help-open-duration) ease-out forwards;
+  }
+
+  .help-dialog[data-state="hiding"] {
+    animation: tooltip-fade-out var(--help-close-duration) ease-in forwards;
+  }
+}
+
+@keyframes help-show {
+  0% {
+    opacity: 0;
+    scale: var(--help-start-scale);
+  }
+
+  100% {
+    opacity: 1;
+    scale: 1;
+  }
+}
+
+@keyframes help-hide {
+  0% {
+    opacity: 1;
+    scale: 1;
+  }
+
+  100% {
+    opacity: 0;
+    scale: var(--help-start-scale);
+  }
+}
+
+/* The small heading "Help" at the top left, level with the dismiss button
+   at the top right. */
+.help-body > h2:first-child {
+  display: flex;
+  align-items: center;
+  min-block-size: var(--cake-arrow-size);
+}
+
+.help-dialog h2 {
+  margin: 0;
+  font-size: var(--help-heading-font-size);
+}
+
+.help-body > :not(h2:first-child) {
+  margin-block: 0 var(--panel-gap);
+}
+
+.help-body > :last-child {
+  margin-block-end: 0;
+}
+
+.help-dialog ul {
+  padding-inline-start: 1.25em;
+}
+
+.help-dialog li + li {
+  margin-block-start: var(--help-list-gap);
+}
+
+/* One setting: its legend, then a toggle and, with a keyboard, the key
+   that does the same. */
+.setting {
+  min-inline-size: 0;
+  padding: 0;
+  border: none;
+}
+
+.setting legend {
+  padding: 0;
+  margin-block-end: var(--setting-gap);
+}
+
+.setting-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--setting-gap);
+}
+
+/*
+ * A segmented toggle: native radios, each drawn as one option of a capsule.
+ * The radio itself is stretched over its label and invisible, so a press
+ * anywhere on the option selects it and a keyboard still focuses it, and
+ * the option beside it is drawn from its state.
+ */
+.segmented {
+  display: flex;
+  overflow: hidden;
+  border: var(--segment-border-width) solid var(--segment-border-color);
+  border-radius: var(--text-button-radius);
+}
+
+.segmented > label {
+  position: relative;
+  display: grid;
+  cursor: pointer;
+}
+
+.segmented input {
+  position: absolute;
+  inset: 0;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.segmented span {
+  display: grid;
+  place-items: center;
+  min-block-size: var(--segment-min-height);
+  padding-inline: var(--segment-padding-inline);
+  transition:
+    background-color var(--segment-transition-duration),
+    color var(--segment-transition-duration);
+}
+
+.segmented input:checked + span {
+  background-color: var(--segment-checked-background);
+  color: var(--segment-checked-color);
+}
+
+.segmented input:focus-visible + span {
+  outline: var(--segment-focus-width) solid Highlight;
+  outline-offset: calc(-1 * var(--segment-focus-width));
+}
+
+/*
  * The tour's prompt, src/ui/prompt.js, at the top centre of the viewport
  * and outside the controls, so Escape never hides it. Only the prompt
  * shown, the one child without `hidden`, draws a panel.
@@ -959,8 +1220,10 @@ body {
 }
 
 /*
- * The one tooltip, src/ui/tooltip.js, shared by the three circular
- * buttons: fixed, outside the controls, and passed through by the pointer.
+ * The one tooltip, src/ui/tooltip.js, shared by the circular buttons: a
+ * manual popover, so it shows in the top layer, above the Help and
+ * Settings modal; fixed, outside the controls, and passed through by the
+ * pointer.
  * The script sets `top` or `bottom` and `left`, beside the button, and
  * `--tooltip-pointer-x`, the pointer's distance from the box's left edge;
  * `data-placement` says whether the box sits `above` the button or
@@ -970,6 +1233,12 @@ body {
  */
 .tooltip {
   position: fixed;
+  /* the manual popover's own styles, which would stretch the box with
+     `inset: 0` and auto margins, and clip the pointer with `overflow` */
+  inset: auto;
+  margin: 0;
+  border: 0;
+  overflow: visible;
   z-index: var(--tooltip-layer);
   inline-size: max-content;
   max-inline-size: min(
@@ -977,10 +1246,11 @@ body {
     100% - 2 * var(--tooltip-gutter)
   );
   padding: var(--tooltip-padding);
-  border-radius: var(--panel-radius);
-  background-color: var(--panel-background);
-  color: var(--panel-color);
+  border-radius: var(--tooltip-radius);
+  background-color: var(--tooltip-background);
+  color: var(--tooltip-color);
   font-size: var(--tooltip-font-size);
+  font-weight: bold;
   line-height: var(--tooltip-line-height);
   pointer-events: none;
 }
@@ -1001,7 +1271,7 @@ body {
 
 .tooltip[data-placement="above"]::after {
   top: 100%;
-  border-top-color: var(--panel-background);
+  border-top-color: var(--tooltip-background);
 }
 
 .tooltip[data-placement="below"] {
@@ -1012,7 +1282,15 @@ body {
 
 .tooltip[data-placement="below"]::after {
   bottom: 100%;
-  border-bottom-color: var(--panel-background);
+  border-bottom-color: var(--tooltip-background);
+}
+
+/* The hint's grey is for the light-on-dark panels; here the ground is
+   reversed, so it takes its own grey, and it stays regular weight beside
+   the bold lines. */
+.tooltip .hint {
+  color: var(--tooltip-hint-color);
+  font-weight: normal;
 }
 
 @media (prefers-reduced-motion: no-preference) {

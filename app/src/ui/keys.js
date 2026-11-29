@@ -4,29 +4,48 @@
  * that calls a handler for each.
  */
 
-import { IS_APPLE_PLATFORM } from "../input/platform.js";
+// The shortcuts that move the cake, which the paused app ignores, and which
+// are left uncancelled while the help modal is open.
+const PAUSED_SHORTCUTS = new Set([
+  "down",
+  "left",
+  "play-pause",
+  "previous-page",
+  "right",
+  "up",
+]);
 
-/** #### Takes the window's shortcuts: arrow keys, Space, ‘p’ and two more
+/** #### Takes the window's shortcuts: arrow keys, Space, ‘p’ and four more
  * - Listens on `window` in the capture phase and cancels each press it
  *   handles, so the keys work whatever has focus, a focused range input
  *   never also steps itself, a focused button is never also pressed, and
  *   nothing else in the page sees them.
  * - What a press means is shortcutOf()'s: the plain keys, Shift + Left for
- *   the previous page on every platform, and Cmd + Ctrl + T (Ctrl + Alt +
- *   T off Apple devices) for the colour scheme cycle. Any other press with
- *   Alt, Ctrl or Cmd held is left alone, so the browser's own shortcuts,
- *   such as Alt-Left and Cmd-Left for back, and Ctrl-P, keep working.
+ *   the previous page on every platform, ‘t’ for the colour scheme
+ *   cycle, ‘h’ or ‘?’ for help and ‘x’ to dismiss it. Any press
+ *   with Alt, Ctrl or Cmd held is left alone, so the browser's own
+ *   shortcuts, such as Alt-Left and Cmd-Left for back, and Ctrl-P,
+ *   keep working.
  * - Key repeat is allowed for the arrows: each repeat calls its handler
- *   again. A held Space, ‘p’, Shift + Left or chord is cancelled but calls
- *   nothing after its first press, so holding one never flickers the
- *   turntable or the play state, or cycles the scheme or walks back, again
- *   and again.
- * @param handlers `onDown`, `onLeft`, `onPlayPause`, `onPreviousPage`,
- *   `onRight`, `onSchemeCycle`, `onSpace` and `onUp`, each called with no
- *   arguments on a press of its key or chord.
+ *   again. A held Space, ‘p’, ‘t’, ‘h’, ‘x’ or Shift + Left is
+ *   cancelled but calls nothing after its first press, so holding one
+ *   never flickers the turntable or the play state, or cycles the
+ *   scheme or walks back, again and again.
+ * - While the help modal is open, the arrows, ‘p’ and Shift + Left call
+ *   nothing and are not cancelled, since the app is paused, so a focused
+ *   radio steps with the arrow keys as the browser means. Space, ‘t’,
+ *   ‘h’ and ‘x’ are handled as ever.
+ * @param handlers `isModalOpen`, called with no arguments to tell whether
+ *   the help modal is open; and `onDismiss`, `onDown`, `onHelp`, `onLeft`,
+ *   `onPlayPause`, `onPreviousPage`, `onRight`, `onSchemeCycle`,
+ *   `onSpace` and `onUp`, each called with no arguments on a press of its
+ *   key.
  */
 export const connectKeys = ({
+  isModalOpen,
+  onDismiss,
   onDown,
+  onHelp,
   onLeft,
   onPlayPause,
   onPreviousPage,
@@ -38,9 +57,17 @@ export const connectKeys = ({
   window.addEventListener(
     "keydown",
     (event) => {
-      switch (shortcutOf(event, IS_APPLE_PLATFORM)) {
+      const shortcut = shortcutOf(event);
+      if (isModalOpen() && PAUSED_SHORTCUTS.has(shortcut)) return;
+      switch (shortcut) {
+        case "dismiss":
+          if (!event.repeat) onDismiss();
+          break;
         case "down":
           onDown();
+          break;
+        case "help":
+          if (!event.repeat) onHelp();
           break;
         case "left":
           onLeft();
@@ -75,53 +102,52 @@ export const connectKeys = ({
 
 /** #### Names the shortcut a key press makes, or `null` to leave it alone
  * - Keys with no Alt, Ctrl or Cmd held: `"down"`, `"right"` and `"up"` for
- *   the arrows, `"space"` for Space, and `"play-pause"` for ‘p’ or ‘P’.
- *   Shift does not change them.
+ *   the arrows, `"space"` for Space, `"play-pause"` for ‘p’ or ‘P’,
+ *   `"scheme-cycle"` for ‘t’ or ‘T’, `"help"` for ‘h’, ‘H’ or
+ *   ‘?’, and `"dismiss"` for ‘x’ or ‘X’. Shift does not change
+ *   them, as ‘?’ needs it on most layouts.
  * - Left, in the same way: `"previous-page"` with Shift held, on every
  *   platform, and `"left"` without it. Shift is read first, so Shift +
  *   Left never steps the slider. Chrome on macOS takes Cmd + Left for
  *   Back, and a page cannot cancel that reliably, so the chord is not Cmd
  *   or Ctrl + Left.
- * - One chord, by platform: `"scheme-cycle"` for Cmd + Ctrl + T on an
- *   Apple device and Ctrl + Alt + T elsewhere, with no other modifier of
- *   Alt, Ctrl and Cmd. A press of ‘t’ on its own, or with another
- *   combination, is `null`.
- * - Any other press with Alt, Ctrl or Cmd held, Cmd + Left and Ctrl + Left
+ * - Any press with Alt, Ctrl or Cmd held, Cmd + Left and Ctrl + Left
  *   included, is `null`.
- * - Pure: reads only its arguments, so Node can run it.
+ * - Pure: reads only its argument, so Node can run it.
  * @param event A key event's `altKey`, `ctrlKey`, `key`, `metaKey` and
  *   `shiftKey`.
- * @param isApple Whether the device is Apple's, where Cmd stands in for
- *   Ctrl.
- * @returns `"down"`, `"left"`, `"play-pause"`, `"previous-page"`,
- *   `"right"`, `"scheme-cycle"`, `"space"` or `"up"`, or `null`.
+ * @returns `"dismiss"`, `"down"`, `"help"`, `"left"`, `"play-pause"`,
+ *   `"previous-page"`, `"right"`, `"scheme-cycle"`, `"space"` or `"up"`,
+ *   or `null`.
  */
-export const shortcutOf = (event, isApple) => {
+export const shortcutOf = (event) => {
   const { altKey, ctrlKey, key, metaKey, shiftKey } = event;
-  if (!altKey && !ctrlKey && !metaKey) {
-    switch (key) {
-      case " ":
-        return "space";
-      case "ArrowDown":
-        return "down";
-      case "ArrowLeft":
-        return shiftKey ? "previous-page" : "left";
-      case "ArrowRight":
-        return "right";
-      case "ArrowUp":
-        return "up";
-      case "P":
-      case "p":
-        return "play-pause";
-      default:
-        return null;
-    }
+  if (altKey || ctrlKey || metaKey) return null;
+  switch (key) {
+    case " ":
+      return "space";
+    case "?":
+    case "H":
+    case "h":
+      return "help";
+    case "ArrowDown":
+      return "down";
+    case "ArrowLeft":
+      return shiftKey ? "previous-page" : "left";
+    case "ArrowRight":
+      return "right";
+    case "ArrowUp":
+      return "up";
+    case "P":
+    case "p":
+      return "play-pause";
+    case "T":
+    case "t":
+      return "scheme-cycle";
+    case "X":
+    case "x":
+      return "dismiss";
+    default:
+      return null;
   }
-
-  // The pair of modifiers the chord's platform names for T.
-  const isSchemeChord = isApple
-    ? metaKey && ctrlKey && !altKey
-    : ctrlKey && altKey && !metaKey;
-  if ((key === "T" || key === "t") && isSchemeChord) return "scheme-cycle";
-  return null;
 };

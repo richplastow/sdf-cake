@@ -1,6 +1,10 @@
 import { LONG_PRESS_MILLISECONDS } from "./button-rules.js";
 import { renderRichText } from "./rich-text.js";
 
+// How long a button must keep keyboard focus, unbroken, before its tooltip
+// shows, in milliseconds. Losing focus and regaining it starts the count
+// again.
+const TOOLTIP_FOCUS_DELAY_MILLISECONDS = 800;
 // How long a mouse or pen must hover a button, unclicked, before its
 // tooltip shows, as a native tooltip waits, in milliseconds.
 const TOOLTIP_HOVER_DELAY_MILLISECONDS = 1500;
@@ -12,9 +16,10 @@ const TOOLTIP_LONG_CLICK_MILLISECONDS = 1500;
  * - Finds the `.tooltip` element index.html holds, which every attached
  *   button shares: it shows beside the button after a mouse or pen has
  *   hovered it for `TOOLTIP_HOVER_DELAY_MILLISECONDS` without a click, on
- *   keyboard focus (only where `:focus-visible` matches, so a click leaves
- *   none open), on a touch long-press and, after
- *   `TOOLTIP_LONG_CLICK_MILLISECONDS`, on a mouse or pen long-click, and
+ *   keyboard focus held for `TOOLTIP_FOCUS_DELAY_MILLISECONDS` (only where
+ *   `:focus-visible` matches, so a click leaves none open), on a touch
+ *   long-press and, after `TOOLTIP_LONG_CLICK_MILLISECONDS`, on a mouse or
+ *   pen long-click, and
  *   sets the button's `aria-describedby` to it while it shows. Its text is
  *   the lines of parts the button's text function gives, drawn by
  *   renderRichText(). Never the native `title`.
@@ -23,7 +28,13 @@ const TOOLTIP_LONG_CLICK_MILLISECONDS = 1500;
  *   a mouse then brings back only by leaving and hovering for the full
  *   delay again, and a keyboard only by focusing again. It also hides on
  *   blur, the end of a press, a resize and Escape, and stays hidden
- *   while the controls are hidden.
+ *   while the controls are hidden, except for a button attached with
+ *   `ignoresHiddenControls`, which lies outside them.
+ * - The element is a manual popover, shown with `showPopover()` and hidden
+ *   with `hidePopover()`, so it enters the top layer and shows above a
+ *   modal dialog, which a plain fixed element never does. A tooltip shown
+ *   before a modal opens would stay beneath it, so the caller hides it
+ *   with `hide` as the modal opens and closes.
  * - It shows and hides with the CSS animations `data-state` selects, `showing`
  *   or `hiding`. `hidden` is set only once the hide animation has ended, or
  *   at once when none runs, and a show or a hide that interrupts the other
@@ -36,11 +47,14 @@ const TOOLTIP_LONG_CLICK_MILLISECONDS = 1500;
  * - Throws at once if the page has no `.tooltip`.
  * @param controls The element holding the buttons, `.controls`, which
  *   hides its tooltips by its `data-hidden` attribute.
- * @returns `attach`, which takes a button and a function giving its text
- *   as lines of parts, and returns `refresh`, to call when the text may
- *   have changed or the button was hidden, and `dismiss`, to call when a
+ * @returns `attach`, which takes a button, a function giving its text as
+ *   lines of parts, and an optional `ignoresHiddenControls`, whether the
+ *   button's tooltip shows while the controls are hidden (`false` by
+ *   default), and returns `refresh`, to call when the text may have
+ *   changed or the button was hidden, and `dismiss`, to call when a
  *   keyboard shortcut activates the button: it hides the button's showing
- *   tooltip and cancels a pending hover, as a click does.
+ *   tooltip and cancels a pending hover, as a click does; and `hide`,
+ *   which hides whichever tooltip shows, at once.
  */
 export const connectTooltip = (controls) => {
   const element = document.querySelector(".tooltip");
@@ -64,6 +78,7 @@ export const connectTooltip = (controls) => {
     ).then(() => {
       if (number !== hideNumber) return; // a show or a newer hide took over
       element.hidden = true;
+      element.hidePopover();
       element.removeAttribute("data-state");
     });
   };
@@ -93,8 +108,11 @@ export const connectTooltip = (controls) => {
     element.style.setProperty("--tooltip-pointer-x", `${centerX - left}px`);
   };
 
-  const show = (button, textOf) => {
-    if (controls.hasAttribute("data-hidden") || isHidden(button)) return;
+  const show = (button, textOf, ignoresHiddenControls) => {
+    const isControlsHidden = controls.hasAttribute("data-hidden");
+    if ((isControlsHidden && !ignoresHiddenControls) || isHidden(button)) {
+      return;
+    }
     const isSame = current !== null && current.button === button;
     if (current !== null && !isSame) {
       current.button.removeAttribute("aria-describedby");
@@ -102,7 +120,7 @@ export const connectTooltip = (controls) => {
     // A refresh of a tooltip already showing keeps its animation. Any other
     // show, including one that interrupts a hide, plays from its start.
     const isRefresh = isSame && element.dataset.state === "showing";
-    current = { button, textOf };
+    current = { button, ignoresHiddenControls, textOf };
     ++hideNumber;
     element.replaceChildren(...renderRichText(textOf()));
     element.removeAttribute("aria-hidden");
@@ -113,6 +131,8 @@ export const connectTooltip = (controls) => {
     }
     element.removeAttribute("data-state");
     element.hidden = false;
+    // A popover is laid out only once it is open, which place() needs.
+    if (!element.matches(":popover-open")) element.showPopover();
     place(button); // measured with no animation, so unscaled
     element.dataset.state = "showing";
   };
@@ -128,32 +148,33 @@ export const connectTooltip = (controls) => {
   );
   window.addEventListener("resize", hide);
   new MutationObserver(() => {
-    if (controls.hasAttribute("data-hidden")) hide();
+    const isIgnoring = current !== null && current.ignoresHiddenControls;
+    if (controls.hasAttribute("data-hidden") && !isIgnoring) hide();
   }).observe(controls, {
     attributeFilter: ["data-hidden"],
     attributes: true,
   });
 
   return {
-    attach: (button, textOf) => {
+    attach: (button, textOf, { ignoresHiddenControls = false } = {}) => {
+      let focusTimer = null;
       let hoverTimer = null;
       let longPressTimer = null;
       let isTouchPressed = false;
       const isShowing = () => current !== null && current.button === button;
+      const showThis = () => show(button, textOf, ignoresHiddenControls);
       const hideThis = () => {
         if (isShowing()) hide();
       };
       const cancelHover = () => {
+        clearTimeout(focusTimer);
         clearTimeout(hoverTimer);
         hideThis();
       };
       button.addEventListener("pointerenter", (event) => {
         if (event.pointerType === "touch") return;
         clearTimeout(hoverTimer);
-        hoverTimer = setTimeout(
-          () => show(button, textOf),
-          TOOLTIP_HOVER_DELAY_MILLISECONDS,
-        );
+        hoverTimer = setTimeout(showThis, TOOLTIP_HOVER_DELAY_MILLISECONDS);
       });
       button.addEventListener("pointerleave", (event) => {
         if (event.pointerType === "touch") return;
@@ -161,9 +182,14 @@ export const connectTooltip = (controls) => {
         cancelHover();
       });
       button.addEventListener("focus", () => {
-        if (button.matches(":focus-visible")) show(button, textOf);
+        clearTimeout(focusTimer);
+        if (!button.matches(":focus-visible")) return;
+        focusTimer = setTimeout(showThis, TOOLTIP_FOCUS_DELAY_MILLISECONDS);
       });
-      button.addEventListener("blur", hideThis);
+      button.addEventListener("blur", () => {
+        clearTimeout(focusTimer);
+        hideThis();
+      });
       // A click, Enter on a focused button included, dismisses the tooltip.
       button.addEventListener("click", cancelHover);
       button.addEventListener("pointerdown", (event) => {
@@ -173,7 +199,7 @@ export const connectTooltip = (controls) => {
         if (!isTouch && event.button !== 0) return;
         clearTimeout(longPressTimer);
         longPressTimer = setTimeout(
-          () => show(button, textOf),
+          showThis,
           isTouch ? LONG_PRESS_MILLISECONDS : TOOLTIP_LONG_CLICK_MILLISECONDS,
         );
       });
@@ -195,10 +221,11 @@ export const connectTooltip = (controls) => {
         refresh: () => {
           if (!isShowing()) return;
           if (isHidden(button)) hide();
-          else show(button, textOf);
+          else showThis();
         },
       };
     },
+    hide,
   };
 };
 
