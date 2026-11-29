@@ -15,9 +15,11 @@
  * Right, and the two arrow buttons eat the cake step by step, and from the
  * slider's ends walk on along the tour, each cake becoming the next on
  * springs, its decorations sinking away first and the next cake's dropping in
- * last, with the location hash kept in step: the Previous button walks back
- * from the first step, the Left key does not, and Shift + Left walks back
- * from any step. The reveal slider up the right, Up and Down take the cake
+ * last, with the location hash kept in step: the Previous arrow and the Left
+ * key step back to the first step and no further, and the Previous Track
+ * button, `<<`, and Shift + Left walk back a page, the button showing only
+ * once the slider has returned to the first step or a walk back has been
+ * made. The reveal slider up the right, Up and Down take the cake
  * apart part by part, Space stops and starts the turntable, and Escape
  * hides and shows the controls. Cmd + Ctrl + T (Ctrl + Alt + T off Apple
  * devices) cycles the colour scheme, System, Light, Dark, kept in
@@ -51,8 +53,9 @@ import {
 import { eatenAngleForStep, stepCountOf } from "./cake/slice.js";
 import {
   cakeRaiseOf,
-  distanceToFitSphere,
+  distanceToFitSphereAbove,
   fitSphereOfBounds,
+  reservedRaiseOf,
 } from "./camera/fit.js";
 import { connectDrag } from "./input/drag.js";
 import {
@@ -94,10 +97,13 @@ import {
   createAutoplay,
   isAtEnd,
   isEndPromptDue,
+  isStartPending,
   noteRight as noteRightAtEnd,
   pause,
   play,
+  progressOf,
   stepAutoplay,
+  timelineOf,
 } from "./tour/autoplay.js";
 import { beatIndexAt } from "./tour/beats.js";
 import {
@@ -122,6 +128,8 @@ import {
 import {
   gateMove,
   hintOf,
+  isSliderLocked,
+  pathIndexOf,
   pathOf,
   startRevealMaxOf,
 } from "./tour/path.js";
@@ -134,6 +142,7 @@ import { connectKeys } from "./ui/keys.js";
 import { connectPlayButton } from "./ui/play-button.js";
 import { connectPrompt } from "./ui/prompt.js";
 import { connectSliders } from "./ui/sliders.js";
+import { connectTooltip } from "./ui/tooltip.js";
 
 const CAMERA_ELEVATION_RADIANS = MathUtils.degToRad(22); // above the table
 // How far up the view the cake sits, as a share of the view's height,
@@ -142,6 +151,21 @@ const CAMERA_ELEVATION_RADIANS = MathUtils.degToRad(22); // above the table
 // view has no room above the cake.
 const CAKE_RAISE_SHARE = 0.1;
 const GUESS_CAKE_RAISE_SHARE = 0.05;
+// The share of the view's height, from its bottom, that a captioned page
+// keeps clear for the caption and the toolbar, unitless: the cake is fitted
+// into the rest, and centred in it, so a wide or square view shrinks it
+// rather than lets the caption cover it. At 0.2, centring raises it by a
+// tenth of the height, as CAKE_RAISE_SHARE does where the view is narrow
+// enough for no shrinking.
+const CAPTION_RESERVE_SHARE = 0.2;
+// How much further up a captioned page lifts the cake in a view as square
+// as 2:3 or squarer, as a share of the view's height, unitless, since
+// there the cake is shrunk to fit above the caption and still looks low.
+// A narrower view is already framed as wanted. A first guess, to tune by
+// eye.
+const CAPTION_LIFT_SHARE = 0.03;
+// The narrowest view, as width over height, that gets the lift: 2:3.
+const CAPTION_LIFT_MIN_ASPECT = 2 / 3;
 // The longest frame, in seconds, that counts as the GPU keeping up: the
 // loading screen fades only once a frame after the first comes this soon,
 // as some GPUs stall for seconds on the first draw, which would otherwise
@@ -383,6 +407,9 @@ let autoplay = script === null ? null : createAutoplay();
 // The current script's autoplay path, which the visitor's moves keep to,
 // built afresh on each arrival at a page with a script, else `null`.
 let path = script === null ? null : pathOf(script.beats);
+// The current script's timing along its path, for the Play/Pause button's
+// progress ring, built afresh with the path, else `null`.
+let timeline = path === null ? null : timelineOf(script.beats, path);
 // The hint a blocked move shows, as hintOf() gives it, until the sliders
 // next move or the page changes, else `null`.
 let hint = null;
@@ -427,6 +454,12 @@ const rigHeight = createSpring(0);
 // The cake's raise up the view, as a share of its height, unitless, which
 // springs between a guess page's and the others'.
 const cakeRaise = createSpring(0);
+// The share of the view's height kept clear along its bottom, a spring so
+// a page change eases it, 0 or `CAPTION_RESERVE_SHARE`.
+const bottomReserve = createSpring(0);
+// The extra lift of a captioned cake in a square or wide view, as a share
+// of the view's height, a spring so a resize across the aspect eases it.
+const captionLift = createSpring(0);
 const sphere = { centerMeters: 0, radiusMeters: 0 };
 let isCameraJumping = true;
 
@@ -465,22 +498,51 @@ let isTurntableOn = true; // Space stops and starts the slow turn
 // linear in time.
 let turntableShare = 1;
 
-/** #### Sets both sliders' values and `max`es to the current cake's */
+/** #### Sets both sliders' values and `max`es to the current cake's
+ * - Tells the arrows where the sliders are, for their tooltips.
+ */
 const showSliders = () => {
-  sliders.setEaten(eatenStep, stepCountOf(RECIPES[cakeIndex]) - 1);
+  const lastEatenStep = stepCountOf(RECIPES[cakeIndex]) - 1;
+  sliders.setEaten(eatenStep, lastEatenStep);
+  arrows.setEaten(eatenStep, lastEatenStep);
+  arrows.setReveal(revealStop, revealMax);
   sliders.setReveal(revealStop, revealMax);
+  // On a page with a script, a slider autoplay's path leaves no way to
+  // move is disabled, and with the eaten one, Next.
+  const isEatenLocked =
+    path !== null && isSliderLocked(eatenStep, path, revealStop, "eaten");
+  sliders.setLocked(
+    isEatenLocked,
+    path !== null && isSliderLocked(eatenStep, path, revealStop, "reveal"),
+  );
+  arrows.setEatenLocked(isEatenLocked);
 };
 
 /** #### Sets the controls and the dialog to suit the current page
  * - A page that shows no cake disables the sliders and the Right arrow,
  *   and the welcome page the Left arrow too; a dialog's page shows its
  *   dialog, and every other page none.
+ * - Tells the arrows the page's kind and the kinds of the pages they walk
+ *   to, for their tooltips, and how it was reached, which decides whether
+ *   the Previous Track button shows.
+ * @param arrival How the page was reached: `"chord"` for Shift + Left,
+ *   `"previous-track"` for the Previous Track button, else `"other"`.
  */
-const showPageControls = () => {
+const showPageControls = (arrival) => {
   const page = PAGES[pageIndex];
   const isCake = isCakePage(page);
   sliders.setDisabled(!isCake);
+  sliders.setRevealShown(isCake);
   arrows.setNextDisabled(!isCake);
+  const nextIndex = nextPageIndex(pageIndex, PAGES);
+  const previousIndex = previousPageIndex(pageIndex, PAGES);
+  arrows.setPage({
+    arrival,
+    isCake,
+    kind: page.kind,
+    nextKind: nextIndex === null ? null : PAGES[nextIndex].kind,
+    previousKind: previousIndex === null ? null : PAGES[previousIndex].kind,
+  });
   arrows.setPreviousDisabled(page.kind === "welcome");
   dialogs.showDialog(
     page.kind === "welcome" ? "welcome" : isCake ? null : page.id,
@@ -500,11 +562,16 @@ const showPageControls = () => {
  * - Retargets the motion from where it is; under reduced motion the cake
  *   and the camera go straight to the new fit.
  * - The welcome page writes the bare path, with no `#`.
+ * - Tells the arrows the page before the sliders' values, since the Previous
+ *   Track button's state starts afresh on each page and the eaten step then
+ *   adds to it.
  * @param index The page's index in `PAGES`.
  * @param timeScale How fast the transition and the camera's fit run,
  *   unitless: 1 as usual, below 1 slower.
+ * @param arrival How the page was reached: `"chord"`, `"previous-track"` or
+ *   `"other"`.
  */
-const goToPage = (index, timeScale = 1) => {
+const goToPage = (index, timeScale = 1, arrival = "other") => {
   transitionTimeScale = timeScale;
   const wasCake = isCakePage(PAGES[pageIndex]);
   const oldRevealMax = revealMax;
@@ -523,6 +590,8 @@ const goToPage = (index, timeScale = 1) => {
   script = scriptFor(page);
   autoplay = script === null ? null : createAutoplay();
   path = script === null ? null : pathOf(script.beats);
+  timeline = path === null ? null : timelineOf(script.beats, path);
+  playButton.setProgressMarkers(timeline === null ? [] : timeline.markers);
   hint = null;
   // The cap holds on arrival too, since snapRevealStop() can give the top.
   revealStop = Math.min(revealStop, revealCapNow());
@@ -531,8 +600,8 @@ const goToPage = (index, timeScale = 1) => {
     reducedMotion: reducedMotion.matches,
   });
   isCameraJumping ||= reducedMotion.matches;
+  showPageControls(arrival);
   showSliders();
-  showPageControls();
   writeHash();
 };
 
@@ -654,9 +723,9 @@ const revealByVisitor = (delta) => {
 
 /** #### Handles the visitor's Left key
  * - Does nothing, and leaves autoplay playing, on a cake page's first
- *   eaten step: the key never walks to the previous cake, which the
- *   Previous button and goPreviousPage() do. Elsewhere it is
- *   goPrevious()'s.
+ *   eaten step: the key never walks to the previous cake, which
+ *   goPreviousPage() does, for the Previous Track button and Shift + Left.
+ *   Elsewhere it is goPrevious()'s.
  */
 const goLeft = () => {
   if (isCakePage(PAGES[pageIndex]) && eatenStep === 0) return;
@@ -667,8 +736,10 @@ const goLeft = () => {
  * - Pauses autoplay first, so a walk back leaves the page it reaches
  *   autoplaying afresh.
  * - Does nothing on the welcome page; on an interlude, goes back one page,
- *   slowly; on a cake page, steps the eaten slider back, and from its first
- *   step walks to the previous page, if gatedDeltaOf() allows it.
+ *   slowly; on a cake page, steps the eaten slider back, if gatedDeltaOf()
+ *   allows it. The button is disabled at the first step, and goLeft()
+ *   returns there, so neither reaches the walk back that stepEaten() makes
+ *   from it.
  */
 const goPrevious = () => {
   if (autoplay !== null) pause(autoplay);
@@ -682,14 +753,15 @@ const goPrevious = () => {
   if (previous !== null) goToPage(previous, BACK_WALK_TIME_SCALE);
 };
 
-/** #### Handles the visitor's Shift + Left
+/** #### Handles the visitor's Shift + Left and Previous Track button
  * - Pauses autoplay, then walks to the previous page, slowly, from any
  *   eaten step and past autoplay's path. Does nothing on the first page.
+ * @param arrival Which of the two asked: `"chord"` or `"previous-track"`.
  */
-const goPreviousPage = () => {
+const goPreviousPage = (arrival) => {
   if (autoplay !== null) pause(autoplay);
   const previous = previousPageIndex(pageIndex, PAGES);
-  if (previous !== null) goToPage(previous, BACK_WALK_TIME_SCALE);
+  if (previous !== null) goToPage(previous, BACK_WALK_TIME_SCALE, arrival);
 };
 
 /** #### Handles the visitor's Right, by key or button
@@ -808,7 +880,9 @@ const offsetView = (width, height) => {
     width,
     height,
     0,
-    cakeRaiseOf(width, height, cakeRaise.value),
+    cakeRaiseOf(width, height, cakeRaise.value) +
+      reservedRaiseOf(height, bottomReserve.value) +
+      captionLift.value * height,
     width,
     height,
   );
@@ -910,19 +984,37 @@ const sliders = connectSliders(controls, {
 // since src/ui/keys.js cancels them before any dialog sees them.
 connectKeys({
   onDown: () => revealByVisitor(-1),
-  onLeft: goLeft,
-  onPlayPause: togglePlayPause,
-  onPreviousPage: goPreviousPage,
-  onRight: goRight,
+  onLeft: () => {
+    arrows.pressPrevious();
+    goLeft();
+  },
+  onPlayPause: () => {
+    playButton.pressPlayButton();
+    togglePlayPause();
+  },
+  onPreviousPage: () => {
+    arrows.pressPreviousTrack();
+    goPreviousPage("chord");
+  },
+  onRight: () => {
+    arrows.pressNext();
+    goRight();
+  },
   onSchemeCycle: cycleColorScheme,
   onSpace: () => {
     isTurntableOn = !isTurntableOn;
   },
   onUp: () => revealByVisitor(1),
 });
+const tooltip = connectTooltip(controls);
+// The same test the CSS uses to show a prompt's touch wording.
+const touchScreen = matchMedia("(hover: none) and (pointer: coarse)");
 const arrows = connectCakeArrows(controls, {
+  isTouch: () => touchScreen.matches,
   onNext: goRight,
   onPrevious: goPrevious,
+  onPreviousTrack: () => goPreviousPage("previous-track"),
+  tooltip,
 });
 const dialogs = connectDialogs({
   onButton: (pageKey) => {
@@ -938,10 +1030,13 @@ const caption = connectCaption();
 // The Play/Pause button takes the action it shows, as ‘p’ does: Play
 // resumes autoplay from the beat the sliders are at, and Pause pauses it.
 const playButton = connectPlayButton(controls, {
+  isTouch: () => touchScreen.matches,
   onPress: togglePlayPause,
+  tooltip,
 });
+playButton.setProgressMarkers(timeline === null ? [] : timeline.markers);
+showPageControls("other");
 showSliders();
-showPageControls();
 writeHash();
 connectControlsToggle();
 // The viewer editing the hash in the URL starts a transition to the page
@@ -990,14 +1085,24 @@ const stepPanSnapback = (deltaSeconds) => {
  */
 const stepCameraFit = (deltaSeconds) => {
   fitSphereOfBounds(motion.values.bounds, sphere);
-  cameraDistance.target = distanceToFitSphere(
+  // A captioned page keeps a band clear along the bottom and fits the cake
+  // above it; other pages raise it by a share, which a narrow view caps.
+  const isCaptioned = script !== null;
+  bottomReserve.target = isCaptioned ? CAPTION_RESERVE_SHARE : 0;
+  captionLift.target =
+    isCaptioned && camera.aspect >= CAPTION_LIFT_MIN_ASPECT
+      ? CAPTION_LIFT_SHARE
+      : 0;
+  cameraDistance.target = distanceToFitSphereAbove(
     camera.aspect,
     CAMERA_FOV_DEGREES,
     FIT_MARGIN * Math.max(sphere.radiusMeters, MIN_FIT_RADIUS_METERS),
+    bottomReserve.target,
   );
   rigHeight.target = sphere.centerMeters;
-  cakeRaise.target =
-    PAGES[pageIndex].kind === "guess"
+  cakeRaise.target = isCaptioned
+    ? 0
+    : PAGES[pageIndex].kind === "guess"
       ? GUESS_CAKE_RAISE_SHARE
       : CAKE_RAISE_SHARE;
   if (isCameraJumping) {
@@ -1008,10 +1113,16 @@ const stepCameraFit = (deltaSeconds) => {
     rigHeight.velocity = 0;
     cakeRaise.value = cakeRaise.target;
     cakeRaise.velocity = 0;
+    bottomReserve.value = bottomReserve.target;
+    bottomReserve.velocity = 0;
+    captionLift.value = captionLift.target;
+    captionLift.velocity = 0;
   } else {
     stepSpring(cameraDistance, CAMERA_SPRING, deltaSeconds);
     stepSpring(rigHeight, CAMERA_SPRING, deltaSeconds);
     stepSpring(cakeRaise, CAMERA_SPRING, deltaSeconds);
+    stepSpring(bottomReserve, CAMERA_SPRING, deltaSeconds);
+    stepSpring(captionLift, CAMERA_SPRING, deltaSeconds);
   }
   offsetView(camera.view.fullWidth, camera.view.fullHeight);
 };
@@ -1057,15 +1168,33 @@ const renderFrame = (timestampMs) => {
     );
     if (move === "eaten") setEatenStep(eatenStep + 1);
     else if (move === "reveal") setRevealStop(revealStop + 1);
+    else if (move === "play") {
+      // The page presses Play itself, so the button visibly toggles.
+      playButton.pressPlayButton();
+      play(autoplay);
+    }
   }
   tourPrompt.showPrompt(promptKindNow(), PAGES[pageIndex].cakeName);
+  arrows.setRevealNeeded(guess !== null && !guess.isRevealed);
+  // A page shows no caption until its automatic start has played or the
+  // visitor has acted, and none while its end prompt shows.
   caption.showCaption(
-    script,
+    autoplay !== null && (isStartPending(autoplay) || isEndPromptDue(autoplay))
+      ? null
+      : script,
     script === null ? 0 : beatIndexAt(script.beats, eatenStep, revealStop),
   );
   playButton.showPlayButton(
     playActionNow(),
     autoplay !== null && isAtEnd(autoplay),
+  );
+  // The progress ring shows while autoplay plays, up to the end prompt.
+  const isProgressShown =
+    autoplay !== null && !autoplay.isPaused && !isEndPromptDue(autoplay);
+  playButton.showProgress(
+    isProgressShown
+      ? progressOf(autoplay, pathIndexOf(eatenStep, path, revealStop), timeline)
+      : -1,
   );
   colorSchemeBlend = stepColorSchemeBlend(
     colorSchemeBlend,

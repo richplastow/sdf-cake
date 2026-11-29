@@ -65,6 +65,33 @@ export const fitSphereOfBounds = (bounds, sphere) => {
   return sphere;
 };
 
+/** #### Returns the camera distance at which a sphere fills the view above
+ *   a band kept clear along its bottom
+ * - As distanceToFitSphere(), but fitting the sphere into the view's top
+ *   `1 - reserveShare` of its height, and all of its width: the vertical
+ *   half-angle's tangent shrinks by that share, as a frustum's height at
+ *   any distance does, and the horizontal half-angle is as it was.
+ * @param aspect The view's width divided by its height.
+ * @param fovDegrees The camera's vertical field of view, in degrees.
+ * @param radius The sphere's radius, in metres.
+ * @param reserveShare The share of the view's height kept clear along its
+ *   bottom, unitless, from 0 up to but not including 1.
+ * @returns The distance from the camera to the sphere's centre, in metres.
+ */
+export const distanceToFitSphereAbove = (
+  aspect,
+  fovDegrees,
+  radius,
+  reserveShare,
+) => {
+  const open = 1 - reserveShare;
+  const verticalTan = Math.tan((fovDegrees * Math.PI) / 360);
+  // A narrower field of view and a wider aspect that leave the horizontal
+  // half-angle as it was.
+  const openFovDegrees = (720 * Math.atan(verticalTan * open)) / (2 * Math.PI);
+  return distanceToFitSphere(aspect / open, openFovDegrees, radius);
+};
+
 /** #### Returns how far up the view to raise the cake, in CSS pixels
  * - Raises it by `share` of the view's height, but never by more than the
  *   room above a sphere fitted to the view's width, half the height less
@@ -80,3 +107,15 @@ export const fitSphereOfBounds = (bounds, sphere) => {
  */
 export const cakeRaiseOf = (width, height, share) =>
   Math.min(share * height, Math.max(0.5 * (height - width), 0));
+
+/** #### Returns how far up the view to raise the cake to sit centred above
+ *   a band kept clear along its bottom, in CSS pixels
+ * - Half the band's height, for setViewOffset()'s `y`, as cakeRaiseOf()
+ *   gives. Not capped: distanceToFitSphereAbove() has already made room.
+ * @param height The view's height, in CSS pixels.
+ * @param reserveShare The share of the view's height kept clear along its
+ *   bottom, unitless.
+ * @returns The raise, in CSS pixels, 0 or more.
+ */
+export const reservedRaiseOf = (height, reserveShare) =>
+  0.5 * reserveShare * height;

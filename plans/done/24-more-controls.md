@@ -7,7 +7,7 @@ type: plan
 ## Context
 
 - The first of five launch-polish plans, split from one wishlist:
-  this plan, [25](../todo/25-bouncy-buttons.md) (buttons and tooltips),
+  this plan, [25](./25-bouncy-buttons.md) (buttons and tooltips),
   [26](../todo/26-zoom-favicon.md) (browser zoom and favicon),
   [27](../todo/27-quicksand-font.md) (font) and [28](../todo/28-rollup-build.md) (build).
 - Keyboard handling lives in [keys.js](../../docs/src/ui/keys.js),
@@ -21,7 +21,7 @@ type: plan
   [color-scheme.js](../../docs/src/scene/color-scheme.js).
 - Prompts such as "Press the ‘Right’ key →" are hard-coded in
   [index.html](../../docs/index.html), which reads wrongly on a phone.
-- Feeds [25](../todo/25-bouncy-buttons.md), whose play/pause tooltip names the
+- Feeds [25](./25-bouncy-buttons.md), whose play/pause tooltip names the
   ‘p’ key.
 - Adds no fragment uniform and no Three.js API: a pan moves the camera,
   whose matrices are already uniforms, and the colour scheme blend writes

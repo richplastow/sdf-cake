@@ -63,6 +63,26 @@ export const gateMove = (delta, eatenStep, path, revealStop, slider) => {
   return slider === open ? sign : 0;
 };
 
+/** #### Tells whether a slider is locked: the gate lets it move no way
+ * - At the path's position, the slider that may move forward and the one
+ *   that may move back are open; the other is locked, so the page can
+ *   disable it. The eaten slider's way back below step 0 walks to the
+ *   previous page, so at step 0 it is open only to move forward.
+ * - Off the path, nothing is locked.
+ * @param eatenStep The eaten slider's current step.
+ * @param path The script's path, as pathOf() gives it.
+ * @param revealStop The reveal slider's current stop.
+ * @param slider The slider to test, `"eaten"` or `"reveal"`.
+ * @returns Whether the slider is locked.
+ */
+export const isSliderLocked = (eatenStep, path, revealStop, slider) => {
+  const index = pathIndexOf(eatenStep, path, revealStop);
+  if (index === NOT_ON_PATH) return false;
+  if (slider === forwardSliderAt(index, path)) return false;
+  if (slider === "eaten" && eatenStep === 0) return true;
+  return slider !== backSliderAt(index, path);
+};
+
 /** #### Gives the hint for a blocked move: the key that works its way
  * @param delta The stops the blocked move asked for, negative for back.
  * @param eatenStep The eaten slider's current step.
@@ -81,8 +101,8 @@ export const hintOf = (delta, eatenStep, path, revealStop) => {
       : "next-right";
   }
   if (backSliderAt(index, path) === "reveal") return "back-down";
-  // At eaten step 0 the Left key does nothing, so the way back is
-  // Shift + Left, or the Previous button.
+  // At eaten step 0 the Left key and the Previous button do nothing, so
+  // the way back is Shift + Left, or the Previous Track button when shown.
   return eatenStep === 0 ? "back-previous" : "back-left";
 };
 
@@ -100,6 +120,21 @@ export const startRevealMaxOf = (path) => {
   return stop;
 };
 
+/** #### Gives the sliders' index on the path
+ * @param eatenStep The eaten slider's current step.
+ * @param path The script's path, as pathOf() gives it.
+ * @param revealStop The reveal slider's current stop.
+ * @returns The index of the position they are at, or -1 off the path.
+ */
+export const pathIndexOf = (eatenStep, path, revealStop) => {
+  for (let i = 0; i < path.length; i += 1) {
+    if (path[i].eaten === eatenStep && path[i].reveal === revealStop) {
+      return i;
+    }
+  }
+  return NOT_ON_PATH;
+};
+
 /** #### Gives the slider that moved into the path's position at `index`
  * - At the first position, the eaten slider, whose Left walks back.
  */
@@ -115,13 +150,3 @@ const forwardSliderAt = (index, path) =>
   index < path.length - 1 && path[index + 1].reveal > path[index].reveal
     ? "reveal"
     : "eaten";
-
-/** Gives the sliders' index on the path, or `NOT_ON_PATH`. */
-const pathIndexOf = (eatenStep, path, revealStop) => {
-  for (let i = 0; i < path.length; i += 1) {
-    if (path[i].eaten === eatenStep && path[i].reveal === revealStop) {
-      return i;
-    }
-  }
-  return NOT_ON_PATH;
-};

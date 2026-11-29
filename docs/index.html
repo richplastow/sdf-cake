@@ -2,7 +2,10 @@
 <html lang="en">
   <head>
     <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1, viewport-fit=cover"
+    />
     <title>SDF Cake</title>
     <link
       rel="icon"
@@ -26,16 +29,46 @@
       role="img"
       aria-label="A round cake with a slice cut out, turning slowly"
     ></canvas>
+    <svg
+      class="icon-sprites"
+      width="0"
+      height="0"
+      aria-hidden="true"
+      focusable="false"
+    >
+      <!-- The Previous Track icon: the Previous arrow's chevron, twice, 6
+           units apart and centred, so it reads as "<<". Drawn by the
+           Previous Track button and by the tooltips. -->
+      <symbol id="previous-track-icon" viewBox="0 0 24 24">
+        <path d="M18 5l-7 7 7 7M12 5l-7 7 7 7" />
+      </symbol>
+    </svg>
     <div class="controls">
+      <div class="previous-track" hidden>
+        <button
+          class="cake-arrow bouncy"
+          type="button"
+          data-walk="previous-track"
+          aria-label="Go back"
+        >
+          <span class="bouncy-face">
+            <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+              <use href="#previous-track-icon" />
+            </svg>
+          </span>
+        </button>
+      </div>
       <button
-        class="cake-arrow"
+        class="cake-arrow bouncy"
         type="button"
         data-walk="previous"
         aria-label="Previous"
       >
-        <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
-          <path d="M15 5l-7 7 7 7" />
-        </svg>
+        <span class="bouncy-face">
+          <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+            <path d="M15 5l-7 7 7 7" />
+          </svg>
+        </span>
       </button>
       <input
         class="eaten-slider"
@@ -48,17 +81,20 @@
         data-slider="eaten"
       />
       <button
-        class="cake-arrow"
+        class="cake-arrow bouncy"
         type="button"
         data-walk="next"
         aria-label="Next"
       >
-        <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
-          <path d="M9 5l7 7-7 7" />
-        </svg>
+        <span class="bouncy-face">
+          <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+            <path d="M9 5l7 7-7 7" />
+          </svg>
+        </span>
       </button>
       <input
         class="reveal-slider"
+        hidden
         type="range"
         min="0"
         max="0"
@@ -68,30 +104,34 @@
         data-slider="reveal"
       />
       <button
-        class="play-button"
+        class="play-button bouncy"
         type="button"
         data-action="pause"
         aria-label="Pause"
         hidden
       >
-        <svg
-          viewBox="0 0 24 24"
-          aria-hidden="true"
-          focusable="false"
-          data-icon="play"
-        >
-          <path d="M8 5v14l11-7z" />
-        </svg>
-        <svg
-          viewBox="0 0 24 24"
-          aria-hidden="true"
-          focusable="false"
-          data-icon="pause"
-        >
-          <path d="M7 5h3v14H7zM14 5h3v14h-3z" />
-        </svg>
+        <span class="play-progress" aria-hidden="true"></span>
+        <span class="bouncy-face">
+          <svg
+            viewBox="0 0 24 24"
+            aria-hidden="true"
+            focusable="false"
+            data-icon="play"
+          >
+            <path d="M8 5v14l11-7z" />
+          </svg>
+          <svg
+            viewBox="0 0 24 24"
+            aria-hidden="true"
+            focusable="false"
+            data-icon="pause"
+          >
+            <path d="M7 5h3v14H7zM14 5h3v14h-3z" />
+          </svg>
+        </span>
       </button>
     </div>
+    <div class="tooltip" id="tooltip" role="tooltip" hidden></div>
     <div class="caption" role="status" hidden>
       <h2 data-caption-title></h2>
       <p data-caption-text></p>
@@ -99,25 +139,31 @@
     <div class="prompt" role="status">
       <p data-prompt="up" hidden>
         <span data-input="keyboard">
-          Press the ‘Up’ key ↑ for more layers…
+          Up arrow key
+          <kbd class="key-cap">&#x2B06;&#xFE0E;</kbd>
+          for more layers…
         </span>
         <span data-input="touch">
-          Drag the Reveal slider up for more layers…
+          Drag the vertical slider up for more layers…
         </span>
       </p>
       <p data-prompt="bite" hidden>
         <span data-input="keyboard">
-          Press the ‘Right’ key → to take a bite…
+          Right arrow key
+          <kbd class="key-cap">&#x25B6;&#xFE0E;</kbd>
+          to take a bite…
         </span>
         <span data-input="touch">Tap the right arrow to take a bite…</span>
       </p>
       <p data-prompt="blocked-up" hidden>
         <span data-input="keyboard">
-          No next cake until this one is revealed: press the ‘Up’ key ↑
-          for more layers…
+          No next cake until this one is revealed<br />
+          Up arrow key
+          <kbd class="key-cap">&#x2B06;&#xFE0E;</kbd>
+          for more layers
         </span>
         <span data-input="touch">
-          No next cake until this one is revealed: drag the Reveal slider up
+          No next cake until this one is revealed: drag the vertical slider up
           for more layers…
         </span>
       </p>
@@ -125,20 +171,24 @@
         <p data-prompt="guess" hidden>Make your guess: what cake is this?</p>
         <p data-prompt="blocked-reveal" hidden>
           <span data-input="keyboard">
-            No next cake until this one is revealed: press ‘Reveal…’
+            No next cake until this one is revealed.
           </span>
           <span data-input="touch">
-            No next cake until this one is revealed: tap ‘Reveal…’
+            No next cake until this one is revealed.
           </span>
         </p>
-        <button type="button">Reveal…</button>
+        <button type="button" class="bouncy text-button">
+          <span class="bouncy-face">Reveal…</span>
+        </button>
       </div>
       <div data-prompt="name name-next name-deeper" hidden>
         <h2 data-cake-name></h2>
         <p>
           <span data-prompt="name" hidden>
             <span data-input="keyboard">
-              Press the ‘Right’ key → for the next cake.
+              Right arrow key
+              <kbd class="key-cap">&#x25B6;&#xFE0E;</kbd><br>
+              for the next cake
             </span>
             <span data-input="touch">
               Tap the right arrow for the next cake.
@@ -146,7 +196,9 @@
           </span>
           <span data-prompt="name-next" hidden>
             <span data-input="keyboard">
-              Keep pressing ‘Right’ → to reach the next cake
+              Right arrow key
+              <kbd class="key-cap">&#x25B6;&#xFE0E;</kbd>
+              to reach the next cake
             </span>
             <span data-input="touch">
               Keep tapping the right arrow to reach the next cake
@@ -154,7 +206,9 @@
           </span>
           <span data-prompt="name-deeper" hidden>
             <span data-input="keyboard">
-              Keep pressing ‘Right’ → to delve deeper
+              Right arrow key
+              <kbd class="key-cap">&#x25B6;&#xFE0E;</kbd>
+              to delve deeper
             </span>
             <span data-input="touch">
               Keep tapping the right arrow to delve deeper
@@ -164,43 +218,59 @@
       </div>
       <p data-prompt="end" hidden>
         <span data-input="keyboard">
-          Press the ‘Right’ key → for the next cake.
+          Right arrow key
+          <kbd class="key-cap">&#x25B6;&#xFE0E;</kbd><br>
+          for the next cake
         </span>
         <span data-input="touch">Tap the right arrow for the next cake.</span>
       </p>
       <p data-prompt="end-last" hidden>
         <span data-input="keyboard">
-          That was the last cake, crumbs and all! Press the ‘Right’ key →
+          That was the last cake.<br>
+          Right arrow key
+          <kbd class="key-cap">&#x25B6;&#xFE0E;</kbd>
           to loosen your belt.
         </span>
         <span data-input="touch">
-          That was the last cake, crumbs and all! Tap the right arrow to
+          That was the last cake.<br>
+          Tap the right arrow to
           loosen your belt.
         </span>
       </p>
       <p data-prompt="next-up" hidden>
-        <span data-input="keyboard">Next, press the ‘Up’ key ↑</span>
-        <span data-input="touch">Next, drag the Reveal slider up</span>
+        <span data-input="keyboard">
+          Build the cake!<br>
+          Drag the vertical slider up,<br>
+          or press the up arrow key <kbd class="key-cap">&#x2B06;&#xFE0E;</kbd>
+        </span>
+        <span data-input="touch">
+          Build the cake!<br>
+          Drag the vertical slider up</span>
       </p>
       <p data-prompt="next-right" hidden>
-        <span data-input="keyboard">Next, press the ‘Right’ key →</span>
+        <span data-input="keyboard">
+          Next, right arrow key <kbd class="key-cap">&#x25B6;&#xFE0E;</kbd>
+        </span>
         <span data-input="touch">Next, tap the right arrow</span>
       </p>
       <p data-prompt="back-down" hidden>
         <span data-input="keyboard">
-          To go back, press the ‘Down’ key ↓
+          To go back, down arrow key <kbd class="key-cap">&#x2B07;&#xFE0E;</kbd>
         </span>
-        <span data-input="touch">To go back, drag the Reveal slider down</span>
+        <span data-input="touch">
+          To go back, drag the vertical slider down
+        </span>
       </p>
       <p data-prompt="back-left" hidden>
         <span data-input="keyboard">
-          To go back, press the ‘Left’ key ←
+          To go back, left arrow key <kbd class="key-cap">&#x25C0;&#xFE0E;</kbd>
         </span>
         <span data-input="touch">To go back, tap the left arrow</span>
       </p>
       <p data-prompt="back-previous" hidden>
         <span data-input="keyboard">
-          To go back, press Shift + Left ←
+          To go back, Shift + left arrow key
+          <kbd class="key-cap">&#x25C0;&#xFE0E;</kbd>
         </span>
         <span data-input="touch">To go back, tap the left arrow</span>
       </p>
@@ -219,12 +289,14 @@
         to reset the view.
       </p>
       <p data-input="touch">
-        Drag the Reveal slider up and down to build the cake layer by layer.
+        Drag the vertical slider up and down to build the cake layer by layer.
         Drag the Eaten slider along the bottom, or tap the left and right
         arrows, to eat it and walk between cakes. Drag with one finger to
         orbit the cake, drag with two fingers to pan, and pinch to zoom.
       </p>
-      <button type="button">Feed me cake!</button>
+      <button type="button" class="bouncy text-button">
+        <span class="bouncy-face">Feed me cake!</span>
+      </button>
     </dialog>
     <dialog class="tour-dialog" data-page="fun-facts">
       <h1>Fun facts!</h1>
@@ -234,12 +306,16 @@
         <span data-input="keyboard">the arrow keys.</span>
         <span data-input="touch">the sliders and arrow buttons.</span>
       </p>
-      <button type="button">Tell me more!</button>
+      <button type="button" class="bouncy text-button">
+        <span class="bouncy-face">Tell me more!</span>
+      </button>
     </dialog>
     <dialog class="tour-dialog" data-page="thanks">
       <h1>Thanks for watching</h1>
       <h2>Now go eat some cake!</h2>
-      <button type="button">Restart…</button>
+      <button type="button" class="bouncy text-button">
+        <span class="bouncy-face">Restart</span>
+      </button>
     </dialog>
     <div class="loading" role="status">
       <div class="loading-spinner" aria-hidden="true"></div>

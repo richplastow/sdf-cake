@@ -7,7 +7,7 @@ type: plan
 ## Context
 
 - The third of five launch-polish plans; follows
-  [25](25-bouncy-buttons.md).
+  [25](../done/25-bouncy-buttons.md).
 - Browser zoom (Command + “+” / “−”) changes `window.devicePixelRatio`,
   which [main.js](../../docs/src/main.js) caps at `MAX_PIXEL_RATIO = 2`
   (`renderScaleCeilingNow()`), so at high zoom the canvas is drawn at
