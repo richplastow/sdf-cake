@@ -2,7 +2,7 @@
 
 This folder holds the app’s font,
 [Quicksand](https://fonts.google.com/specimen/Quicksand), which
-`docs/styles/main.css` loads through an `@font-face` rule. The app loads
+`app/styles/main.css` loads through an `@font-face` rule. The app loads
 nothing from Google at runtime: the files were downloaded once, and
 [ADR 002](../../../adr/002-quicksand-font.md) records the approval.
 

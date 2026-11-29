@@ -144,6 +144,11 @@ import { connectControlsToggle } from "./ui/controls-toggle.js";
 import { connectDialogs } from "./ui/dialogs.js";
 import { connectFavicon } from "./ui/favicon.js";
 import { connectKeys } from "./ui/keys.js";
+import {
+  createLoadingState,
+  spinWaitSecondsOf,
+  stepLoading,
+} from "./ui/loading-timing.js";
 import { connectPlayButton } from "./ui/play-button.js";
 import { connectPrompt } from "./ui/prompt.js";
 import { connectSliders } from "./ui/sliders.js";
@@ -171,14 +176,21 @@ const CAPTION_RESERVE_SHARE = 0.2;
 const CAPTION_LIFT_SHARE = 0.03;
 // The narrowest view, as width over height, that gets the lift: 2:3.
 const CAPTION_LIFT_MIN_ASPECT = 2 / 3;
+// How long frames must run steadily before the loading screen fades, in
+// seconds, so the spinner is seen turning on after the stall.
+const LOADING_HOLD_AFTER_FRAMES_SECONDS = 0.5;
+// The page's age, in seconds, before the shader goes to the GPU, so the
+// spinner is seen turning first: mobile GPUs freeze briefly on a compile.
+const LOADING_MIN_SPIN_SECONDS = 0.8;
 // The longest frame, in seconds, that counts as the GPU keeping up: the
-// loading screen fades only once a frame after the first comes this soon,
+// hold above starts only once a frame after the first comes this soon,
 // as some GPUs stall for seconds on the first draw, which would otherwise
 // use up the fade unseen.
 const LOADING_STEADY_FRAME_SECONDS = 0.25;
 const CAMERA_FAR_METERS = 10;
 const CAMERA_FOV_DEGREES = 35; // vertical; Three.js takes degrees
 const CAMERA_NEAR_METERS = 0.01;
+const MILLISECONDS_PER_SECOND = 1000;
 // Where the flames' flicker clock wraps back to 0, in seconds, so a 32-bit
 // float in the shader keeps its precision: a one-frame jump in the
 // flicker's phase once an hour.
@@ -312,6 +324,9 @@ const cycleColorScheme = () => {
 };
 
 /** #### Compiles the shader before the first frame, and logs its budget
+ * - First waits until the page is `LOADING_MIN_SPIN_SECONDS` old, if it is
+ *   not already, so the spinner is seen turning before a compile that may
+ *   freeze the page. The wait is a deliberate delay.
  * - Waits for the compile and link through Three.js's compileAsync(),
  *   which polls without blocking the page where the browser offers
  *   KHR_parallel_shader_compile, so the loading screen's spinner turns.
@@ -323,6 +338,16 @@ const cycleColorScheme = () => {
  * @returns Whether the program linked.
  */
 const compileShader = async () => {
+  const spinWaitSeconds = spinWaitSecondsOf({
+    minSpinSeconds: LOADING_MIN_SPIN_SECONDS,
+    nowSeconds: performance.now() / MILLISECONDS_PER_SECOND,
+  });
+  if (spinWaitSeconds > 0) {
+    // A deliberate delay, not a workaround: it lets the spinner turn.
+    await new Promise((resolve) => {
+      setTimeout(resolve, spinWaitSeconds * MILLISECONDS_PER_SECOND);
+    });
+  }
   const startMs = performance.now();
   await renderer.compileAsync(scene, camera);
   const gl = renderer.getContext();
@@ -357,7 +382,10 @@ const showLoadFailure = () => {
 // apology, and never starts the animation loop.
 const loading = document.querySelector(".loading");
 let isLoading = true;
-let isFirstFrameDrawn = false;
+const loadingState = createLoadingState({
+  holdSeconds: LOADING_HOLD_AFTER_FRAMES_SECONDS,
+  steadyFrameSeconds: LOADING_STEADY_FRAME_SECONDS,
+});
 canvas.addEventListener("webglcontextlost", () => {
   if (isLoading) showLoadFailure();
 });
@@ -1276,12 +1304,9 @@ const renderFrame = (timestampMs) => {
     renderer.setPixelRatio(nextPixelRatio);
   }
   renderer.render(scene, camera);
-  if (isLoading) {
-    if (isFirstFrameDrawn && deltaSeconds < LOADING_STEADY_FRAME_SECONDS) {
-      isLoading = false;
-      loading.dataset.loaded = "";
-    }
-    isFirstFrameDrawn = true;
+  if (isLoading && stepLoading(loadingState, deltaSeconds)) {
+    isLoading = false;
+    loading.dataset.loaded = "";
   }
 };
 if (isShaderLinked) renderer.setAnimationLoop(renderFrame);

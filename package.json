@@ -11,5 +11,12 @@
     "url": "git+https://github.com/richplastow/sdf-cake.git"
   },
   "private": true,
-  "type": "module"
+  "type": "module",
+  "scripts": {
+    "build": "rollup -c"
+  },
+  "devDependencies": {
+    "@rollup/plugin-terser": "1.0.2",
+    "rollup": "4.69.0"
+  }
 }

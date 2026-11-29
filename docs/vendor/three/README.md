@@ -1,7 +1,7 @@
 # Three.js, vendored
 
 This folder holds one pinned release of [Three.js](https://threejs.org/), the
-app's one code dependency, beside its font in `../fonts/`. `docs/index.html`
+app's one code dependency, beside its font in `../fonts/`. `app/index.html`
 maps the bare specifiers `three` and `three/addons/…` to it through an import
 map, so the browser loads it with no build step. The
 [Three.js section of CLAUDE.md](../../../CLAUDE.md#threejs) sets out the

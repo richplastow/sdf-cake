@@ -8,6 +8,9 @@ CLAUDE.md
 .idea/
 *.swp
 
+# Dependencies
+node_modules/
+
 # Logs
 *.log
 
