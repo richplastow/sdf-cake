@@ -7,7 +7,7 @@ type: plan
 ## Context
 
 - The last of five launch-polish plans; follows
-  [27](27-quicksand-font.md).
+  [27](../done/27-quicksand-font.md).
 - **Blocked:** this reverses CLAUDE.md’s founding rule (“no build step, no
   package manager… the files in the repo are the files the browser
   runs”), and adds [Rollup](https://rollupjs.org/) and

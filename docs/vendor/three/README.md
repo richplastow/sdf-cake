@@ -1,11 +1,12 @@
 # Three.js, vendored
 
 This folder holds one pinned release of [Three.js](https://threejs.org/), the
-app's only dependency. `docs/index.html` maps the bare specifiers `three` and
-`three/addons/…` to it through an import map, so the browser loads it with no
-build step. The [Three.js section of CLAUDE.md](../../../CLAUDE.md#threejs)
-sets out the rulings this folder follows: minified files downloaded once from
-jsDelivr, and only the files that code loads.
+app's one code dependency, beside its font in `../fonts/`. `docs/index.html`
+maps the bare specifiers `three` and `three/addons/…` to it through an import
+map, so the browser loads it with no build step. The
+[Three.js section of CLAUDE.md](../../../CLAUDE.md#threejs) sets out the
+rulings this folder follows: minified files downloaded once from jsDelivr,
+and only the files that code loads.
 
 - **Version:** 0.187.0 (release r187)
 - **Unminified source, for checking APIs:**
