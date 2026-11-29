@@ -7,7 +7,7 @@ type: plan
 ## Context
 
 - The fourth of five launch-polish plans; follows
-  [26](26-zoom-favicon.md).
+  [26](../done/26-zoom-favicon.md).
 - **Blocked:** a vendored font is a new dependency, which needs the Lead
   Developer’s explicit approval and an ADR, per CLAUDE.md’s
   [Absolute minimum dependencies](../../CLAUDE.md#critical-absolute-minimum-dependencies).

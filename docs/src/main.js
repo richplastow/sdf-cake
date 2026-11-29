@@ -89,7 +89,11 @@ import { createLights, setLightsForColorScheme } from "./scene/lights.js";
 import { createRaymarchQuad } from "./scene/quad.js";
 import {
   createRenderScaleState,
+  createZoomState,
+  drawnPixelRatioOf,
+  renderScaleCeilingOf,
   START_RENDER_SCALE,
+  stepLowestRatio,
   stepRenderScale,
 } from "./scene/render-scale.js";
 import { writeCakeUniforms } from "./sdf/cake.js";
@@ -138,6 +142,7 @@ import { connectCakeArrows } from "./ui/cake-arrows.js";
 import { connectCaption } from "./ui/caption.js";
 import { connectControlsToggle } from "./ui/controls-toggle.js";
 import { connectDialogs } from "./ui/dialogs.js";
+import { connectFavicon } from "./ui/favicon.js";
 import { connectKeys } from "./ui/keys.js";
 import { connectPlayButton } from "./ui/play-button.js";
 import { connectPrompt } from "./ui/prompt.js";
@@ -211,12 +216,13 @@ const PAN_LIMIT_RATIO = 1;
 // at START_RENDER_SCALE, capped at the ceiling, so a frame-time
 // measurement compares like with like.
 const IS_RENDER_SCALE_ADAPTIVE = true;
-// Caps the render scale's ceiling, in drawing-buffer pixels per CSS pixel,
-// on high-density screens: the shader runs once per pixel, so a device
-// pixel ratio of 3 costs over twice the work of 2, for detail the eye
-// barely sees. At 2, the Black Forest took 24.0 ms a frame on the M4,
-// against 16.7 ms at 1: the adaptive render scale climbs towards the
-// ceiling only while frames stay fast.
+// Caps the render scale's ceiling, in drawing-buffer pixels per reference
+// CSS pixel (the CSS pixel at 100 % browser zoom), on high-density
+// screens: the shader runs once per pixel, so a device pixel ratio of 3
+// costs over twice the work of 2, for detail the eye barely sees. At 2, the
+// Black Forest took 24.0 ms a frame on the M4, against 16.7 ms at 1: the
+// adaptive render scale climbs towards the ceiling only while frames stay
+// fast.
 const MAX_PIXEL_RATIO = 2;
 
 // The tilt stops where the view looks straight down or straight up the
@@ -229,6 +235,7 @@ const MIN_ZOOM_LOG = Math.log(MIN_ZOOM_RATIO);
 
 const canvas = document.querySelector("canvas.scene");
 const controls = document.querySelector(".controls");
+const favicon = connectFavicon(document.querySelector("link[rel=icon]"));
 
 // An `alpha` canvas clears to transparent, so the page shows through where
 // the shader draws nothing. Antialiasing stays off: it smooths only the
@@ -275,10 +282,19 @@ scene.add(rig, quad);
 const darkScheme = matchMedia("(prefers-color-scheme: dark)");
 let colorSchemeMode = loadColorSchemeMode(() => localStorage);
 document.documentElement.dataset.colorScheme = colorSchemeMode;
+// The phone's address bar takes the page's own background colour, which
+// `--page-color` sets, so the CSS stays its one source. Computed style is
+// read only here, on a scheme change, never per frame.
+const themeColorMeta = document.querySelector('meta[name="theme-color"]');
+const syncThemeColor = () => {
+  themeColorMeta.content = getComputedStyle(document.body).backgroundColor;
+};
+syncThemeColor();
 let isLightScheme = isLightSchemeOf(colorSchemeMode, darkScheme.matches);
 let colorSchemeBlend = isLightScheme ? 1 : 0; // 0 Dark Mode to 1 Light Mode
 darkScheme.addEventListener("change", (event) => {
   isLightScheme = isLightSchemeOf(colorSchemeMode, event.matches);
+  syncThemeColor();
 });
 setLightsForColorScheme(lights, colorSchemeBlend, quad.material.uniforms);
 
@@ -291,6 +307,7 @@ const cycleColorScheme = () => {
   colorSchemeMode = nextColorSchemeMode(colorSchemeMode);
   document.documentElement.dataset.colorScheme = colorSchemeMode;
   isLightScheme = isLightSchemeOf(colorSchemeMode, darkScheme.matches);
+  syncThemeColor();
   saveColorSchemeMode(() => localStorage, colorSchemeMode);
 };
 
@@ -593,6 +610,7 @@ const goToPage = (index, timeScale = 1, arrival = "other") => {
   timeline = path === null ? null : timelineOf(script.beats, path);
   playButton.setProgressMarkers(timeline === null ? [] : timeline.markers);
   hint = null;
+  favicon.retarget(isCakePage(page) ? RECIPES[cakeIndex] : null);
   // The cap holds on arrival too, since snapRevealStop() can give the top.
   revealStop = Math.min(revealStop, revealCapNow());
   if (path !== null) revealStop = Math.min(revealStop, startRevealMaxOf(path));
@@ -888,21 +906,49 @@ const offsetView = (width, height) => {
   );
 };
 
-// The render scale's ceiling, in pixels per CSS pixel: the screen's device
-// pixel ratio, capped.
+const renderScaleState = createRenderScaleState(START_RENDER_SCALE);
+// The reference ratio, held from the first read, then lowered by each new
+// low: the ratio at 100 % browser zoom, as far as the page can tell.
+let zoomState = null;
+
+// Reads the device pixel ratio, the only place that does, and steps the
+// zoom state with it. A new low also scales the render scale by the same
+// factor, so a zoom out keeps its share of the device's pixels.
+const readPixelRatio = () => {
+  const ratio = window.devicePixelRatio;
+  if (zoomState === null) zoomState = createZoomState(ratio);
+  const factor = stepLowestRatio(ratio, zoomState);
+  if (factor !== 1) renderScaleState.scale *= factor;
+  return ratio;
+};
+
+// The render scale's ceiling, in pixels per reference CSS pixel: the
+// reference ratio, capped. Call it after readPixelRatio().
 const renderScaleCeilingNow = () =>
-  Math.min(window.devicePixelRatio, MAX_PIXEL_RATIO);
-const renderScaleState = createRenderScaleState(
-  Math.min(START_RENDER_SCALE, renderScaleCeilingNow()),
+  renderScaleCeilingOf(zoomState.lowestRatio, MAX_PIXEL_RATIO);
+
+const loadPixelRatio = readPixelRatio();
+renderScaleState.scale = Math.min(
+  renderScaleState.scale,
+  renderScaleCeilingNow(),
 );
-// The render scale the renderer draws at, in pixels per CSS pixel.
-let drawnRenderScale = renderScaleState.scale;
+// The pixel ratio the renderer draws at, in pixels per CSS pixel.
+let drawnPixelRatio = drawnPixelRatioOf(
+  zoomState.lowestRatio,
+  loadPixelRatio,
+  renderScaleState.scale,
+);
 
 /** Fits the camera and the renderer to the canvas's size, in CSS pixels. */
 const resize = (width, height) => {
   offsetView(width, height);
-  drawnRenderScale = Math.min(renderScaleState.scale, renderScaleCeilingNow());
-  renderer.setPixelRatio(drawnRenderScale);
+  const ratio = readPixelRatio();
+  drawnPixelRatio = drawnPixelRatioOf(
+    zoomState.lowestRatio,
+    ratio,
+    Math.min(renderScaleState.scale, renderScaleCeilingNow()),
+  );
+  renderer.setPixelRatio(drawnPixelRatio);
   // CSS sizes the canvas, so Three.js must not set its style.
   renderer.setSize(width, height, false);
 };
@@ -1202,6 +1248,7 @@ const renderFrame = (timestampMs) => {
     isLightScheme,
   );
   setLightsForColorScheme(lights, colorSchemeBlend, quad.material.uniforms);
+  favicon.step(deltaSeconds);
   stepCakeMotion(motion, transitionTimeScale * deltaSeconds);
   writeCakeUniforms(quad.material.uniforms, motion.values);
   stepCameraFit(transitionTimeScale * deltaSeconds);
@@ -1212,16 +1259,21 @@ const renderFrame = (timestampMs) => {
   // begun to fade, so the first draw's stall never counts. Setting the
   // pixel ratio resizes, and so clears, the canvas, so it comes before the
   // frame is drawn.
+  const pixelRatio = readPixelRatio();
   const renderScaleCeiling = renderScaleCeilingNow();
   if (!IS_RENDER_SCALE_ADAPTIVE) {
     renderScaleState.scale = Math.min(START_RENDER_SCALE, renderScaleCeiling);
   } else if (!isLoading) {
     stepRenderScale(renderScaleState, renderScaleCeiling, deltaSeconds);
   }
-  const renderScale = Math.min(renderScaleState.scale, renderScaleCeiling);
-  if (renderScale !== drawnRenderScale) {
-    drawnRenderScale = renderScale;
-    renderer.setPixelRatio(renderScale);
+  const nextPixelRatio = drawnPixelRatioOf(
+    zoomState.lowestRatio,
+    pixelRatio,
+    Math.min(renderScaleState.scale, renderScaleCeiling),
+  );
+  if (nextPixelRatio !== drawnPixelRatio) {
+    drawnPixelRatio = nextPixelRatio;
+    renderer.setPixelRatio(nextPixelRatio);
   }
   renderer.render(scene, camera);
   if (isLoading) {

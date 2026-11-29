@@ -33,15 +33,57 @@ const RENDER_SCALE_SETTLE_SECONDS = 0.5;
 // The frame time past which the scale drops, in seconds: 30 fps.
 const SLOW_FRAME_SECONDS = 1 / 30;
 
-/** The least render scale, in drawing-buffer pixels per CSS pixel. */
+/** The least render scale, in drawing-buffer pixels per reference CSS pixel. */
 export const MIN_RENDER_SCALE = 0.35;
-/** The render scale the app starts at, in pixels per CSS pixel. */
+/** The render scale the app starts at, in pixels per reference CSS pixel. */
 export const START_RENDER_SCALE = 1;
+
+/** #### Creates the zoom state, which remembers the reference ratio
+ * - The reference ratio is the lowest `devicePixelRatio` seen, taken as the
+ *   ratio at 100 % browser zoom. The CSS pixel at that ratio is the
+ *   reference CSS pixel, which the render scale's units count.
+ * @param ratio The device pixel ratio at load.
+ * @returns The state, for stepLowestRatio().
+ */
+export const createZoomState = (ratio) => ({ lowestRatio: ratio });
+
+/** #### Lowers the reference ratio to a new low, in place
+ * - Allocates nothing, so it is safe on the per-frame path.
+ * @param ratio The device pixel ratio now.
+ * @param state The state, as createZoomState() made it.
+ * @returns The factor `ratio / previous` to multiply the render scale by
+ *   when the ratio is a new low, so a zoom out keeps the same share of the
+ *   device's pixels, else 1.
+ */
+export const stepLowestRatio = (ratio, state) => {
+  if (ratio >= state.lowestRatio) return 1;
+  const factor = ratio / state.lowestRatio;
+  state.lowestRatio = ratio;
+  return factor;
+};
+
+/** #### Gives the render scale's ceiling
+ * @param lowestRatio The reference ratio, as the zoom state holds it.
+ * @param maxRatio The cap, in drawing-buffer pixels per reference CSS pixel.
+ * @returns The smaller of the two, in pixels per reference CSS pixel.
+ */
+export const renderScaleCeilingOf = (lowestRatio, maxRatio) =>
+  Math.min(lowestRatio, maxRatio);
+
+/** #### Gives the pixel ratio to draw at, per actual CSS pixel
+ * @param lowestRatio The reference ratio, as the zoom state holds it.
+ * @param ratio The device pixel ratio now.
+ * @param scale The render scale, in pixels per reference CSS pixel.
+ * @returns The ratio that `renderer.setPixelRatio()` takes.
+ */
+export const drawnPixelRatioOf = (lowestRatio, ratio, scale) =>
+  (scale * ratio) / lowestRatio;
 
 /** #### Creates the controller's state, already settling
  * - `trialFromScale` is 0 when no raise is on trial, and
  *   `smoothedFrameSeconds` is 0 until a frame has been measured.
- * @param scale The starting render scale, in pixels per CSS pixel.
+ * @param scale The starting render scale, in pixels per reference CSS
+ *   pixel.
  * @returns The state, its fields in A-Z order, for stepRenderScale().
  */
 export const createRenderScaleState = (scale) => ({
@@ -63,7 +105,8 @@ export const createRenderScaleState = (scale) => ({
  * - Any change to the scale restarts settling and the average.
  * - Allocates nothing, so it is safe on the per-frame path.
  * @param state The state, as createRenderScaleState() made it.
- * @param ceiling The greatest render scale, in pixels per CSS pixel.
+ * @param ceiling The greatest render scale, in pixels per reference CSS
+ *   pixel.
  * @param deltaSeconds The time since the last frame, in seconds.
  * @returns The same state, with `scale` the render scale to draw at.
  */

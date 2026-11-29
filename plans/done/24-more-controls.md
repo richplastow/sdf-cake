@@ -8,7 +8,7 @@ type: plan
 
 - The first of five launch-polish plans, split from one wishlist:
   this plan, [25](./25-bouncy-buttons.md) (buttons and tooltips),
-  [26](../todo/26-zoom-favicon.md) (browser zoom and favicon),
+  [26](./26-zoom-favicon.md) (browser zoom and favicon),
   [27](../todo/27-quicksand-font.md) (font) and [28](../todo/28-rollup-build.md) (build).
 - Keyboard handling lives in [keys.js](../../docs/src/ui/keys.js),
   [zoom.js](../../docs/src/input/zoom.js) and
