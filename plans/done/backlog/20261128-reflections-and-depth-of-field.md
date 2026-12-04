@@ -1,5 +1,10 @@
 # Reflections, plate colour bounce and depth of field
 
+> **Superseded** on 2026-12-04: the reflections and the plate colour
+> bounce became [Plan 31](../../todo/31-reflections.md), and the depth of field
+> its own item,
+> [Depth of field](../../todo/backlog/20261128-depth-of-field.md).
+
 Raised on 28 November 2026 by the Lead Developer, during Plan 25’s
 orchestrated run. **Not yet researched or measured.** Every cost below is
 a first impression, and every approach is a sketch to test, not a
@@ -13,9 +18,9 @@ fragment shader on one full-screen quad (CLAUDE.md,
 [SDF raymarching, not triangles](../../../CLAUDE.md#sdf-raymarching-not-triangles)).
 The icing and the plates already shade as glossy, but nothing reflects
 anything: there is no second ray. Two earlier plans bound what can be
-added. [Plan 21](../../done/21-uniform-budget.md) packed the shader into
+added. [Plan 21](../21-uniform-budget.md) packed the shader into
 WebGL 2’s 224 uniform vectors, and
-[Plan 23](../../done/23-mobile-compile.md) fought phone compile times.
+[Plan 23](../23-mobile-compile.md) fought phone compile times.
 
 ## The wish, and first impressions
 
@@ -58,3 +63,11 @@ Notes:
    own plan, then depth of field after an ADR.
 2. For each one taken: research the approach, then measure frame time
    and phone compile time before and after.
+
+## Audit
+
+- **2026-12-04T21:10:00Z** — **superseded**: split in two, so the
+  reflections could be planned without the depth of field's ADR: the
+  reflections and the plate colour bounce as
+  [Plan 31](../../todo/31-reflections.md), the depth of field as
+  [its own backlog item](../../todo/backlog/20261128-depth-of-field.md).
