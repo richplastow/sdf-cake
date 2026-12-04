@@ -158,7 +158,7 @@
      in and out more slowly */
   --help-close-duration: 0.2s;
   --help-dismiss-gap: 0.5rem; /* between the text column and the button */
-  --help-heading-font-size: 0.875rem;
+  --help-heading-font-size: 1.2rem;
   --help-list-gap: 0.375rem; /* between a list's items */
   --help-open-duration: 0.4s;
   --help-origin: 15% 14%; /* left, top, of the panel's own box */
@@ -204,7 +204,9 @@
   --reveal-show-duration: 0.5s; /* its fade in; neither scales it */
   /* the page's colour, showing through the transparent canvas: a light grey
      on the light page and a near-black on the dark page, set here rather
-     than left to the system's `Canvas`, so every device shows the same */
+     than left to the system's `Canvas`, so every device shows the same.
+     The vignette shader assumes these two colours: raymarch/vignette.js
+     holds copies, so change both together */
   --page-color: light-dark(#eeeeee, #181818);
   /* the loading screen's spinner: a ring with one dark quarter, turning */
   --loading-fade-duration: 1s; /* the background's fade out, once loaded */

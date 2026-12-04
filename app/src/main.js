@@ -989,6 +989,7 @@ const resize = (width, height) => {
   renderer.setPixelRatio(drawnPixelRatio);
   // CSS sizes the canvas, so Three.js must not set its style.
   renderer.setSize(width, height, false);
+  quad.material.uniforms.viewportAspect.value = width / height;
 };
 
 resize(canvas.clientWidth, canvas.clientHeight);

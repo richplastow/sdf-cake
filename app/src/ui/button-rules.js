@@ -25,8 +25,10 @@ export const pressActivates = ({
 // The arrow key caps' glyphs. Each has an emoji form too, so U+FE0E, the
 // text variation selector, follows to make it render as text.
 const TEXT_VARIATION_SELECTOR = "\uFE0E";
-const LEFT_KEY_CAP = `\u25C0${TEXT_VARIATION_SELECTOR}`; // black left triangle
-const RIGHT_KEY_CAP = `\u25B6${TEXT_VARIATION_SELECTOR}`; // black right one
+// Leftwards black arrow.
+const LEFT_KEY_CAP = `\u2B05${TEXT_VARIATION_SELECTOR}`;
+// Black rightwards arrow.
+const RIGHT_KEY_CAP = `\u27A1${TEXT_VARIATION_SELECTOR}`;
 // Shift's key cap glyph, upwards white arrow, which has no emoji form.
 const SHIFT_KEY_CAP = "\u21E7";
 // The part that draws the Previous Track button's icon in a small circle.
@@ -209,7 +211,7 @@ const previousTrackTextOf = (targetKind) =>
     : `Previous ${walkWordOf(targetKind)}`;
 
 /** Gives the parts of the hint that names the Shift + Left chord, "shift +
- * left arrow key [⇧] + [◀]". */
+ * left arrow key [⇧] + [⬅]". */
 const shiftLeftHint = () => [
   "shift + left arrow key ",
   { key: SHIFT_KEY_CAP },
@@ -223,7 +225,7 @@ const withHint = (line, hintParts, isTouch) =>
   isTouch ? [line] : [line, [{ hint: hintParts }]];
 
 /** Gives a line of text and, unless the device is a touch screen, a second
- * line holding a grey italic hint such as "left arrow key [◀]", with the
+ * line holding a grey italic hint such as "left arrow key [⬅]", with the
  * key's direction and the glyph on its cap. */
 const withKeyHint = (text, direction, glyph, isTouch) => {
   const lines = [[text]];

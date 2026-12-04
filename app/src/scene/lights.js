@@ -101,12 +101,13 @@ export const createLights = () => {
 
 /** #### Sets the lights and the sheen for a colour scheme blend
  * - Blends the intensities, and the back light's and the sheen's colours,
- *   in linear space. Allocates nothing, so it can run every frame.
+ *   in linear space, and writes the blend itself for the vignette. Allocates
+ *   nothing, so it can run every frame.
  * @param lights The `back`, `fill`, `key`, `plate` and `plateFill` lights,
  *   from createLights().
  * @param blend The blend, 0 for Dark Mode to 1 for Light Mode.
- * @param uniforms The quad material's own uniforms, whose `grazingDim`
- *   and `sheenTint` this writes.
+ * @param uniforms The quad material's own uniforms, whose
+ *   `colorSchemeBlend`, `grazingDim` and `sheenTint` this writes.
  */
 export const setLightsForColorScheme = (
   { back, fill, key, plate, plateFill },
@@ -125,6 +126,7 @@ export const setLightsForColorScheme = (
   key.intensity = KEY_LIGHT_INTENSITY * directScale;
   plate.intensity = PLATE_LIGHT_INTENSITY * directScale;
   plateFill.intensity = PLATE_FILL_LIGHT_INTENSITY * directScale;
+  uniforms.colorSchemeBlend.value = blend;
   uniforms.grazingDim.value = DARK_MODE_GRAZING_DIM * (1 - blend);
   uniforms.sheenTint.value.lerpColors(
     DARK_MODE_SHEEN_TINT,

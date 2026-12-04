@@ -9,6 +9,7 @@ import { WONKY_GRADIENT } from "../cake/wonky.js";
 import { cakeChunk } from "../sdf/cake.js";
 import { toGlslFloat } from "../sdf/decorations.js";
 import { primitivesChunk } from "../sdf/primitives.js";
+import { vignetteChunk } from "./vignette.js";
 
 /** #### The fragment shader of the full-screen quad
  * - Three.js prepends `viewMatrix`, `cameraPosition`, tone mapping and the
@@ -24,8 +25,11 @@ import { primitivesChunk } from "../sdf/primitives.js";
  *   MeshStandardMaterial uses. Only the first directional light, the key
  *   light, is shadowed by a march; the others are unshadowed. The indirect
  *   specular takes a procedural environment, not a map.
- * - Where a ray misses the cake the fragment is discarded, so the page
- *   shows through the transparent canvas.
+ * - Where a ray misses the cake the canvas stays transparent, so the page
+ *   shows through: the fragment is the vignette's backdrop, which is 0
+ *   beyond the band and, within it, the premultiplied colour that vignettes
+ *   the assumed page colour (src/raymarch/vignette.js). The cake takes the
+ *   same vignette as an exposure and a glow, before tone mapping.
  * - A ray that hits a translucent topping or layer, such as the jam, is
  *   refracted into it and marched a short way, without it, to the part
  *   beneath, which is shaded as any hit, absorbed by Beer–Lambert over the
@@ -35,9 +39,15 @@ export const raymarchFragmentShader = /* glsl */ `
   #include <common>
   #include <lights_pars_begin>
   #include <lights_physical_pars_fragment>
+  #include <dithering_pars_fragment>
 
   uniform mat4 cameraProjectionMatrixInverse;
   uniform mat4 cameraWorldMatrix;
+  // The colour scheme blend, 0 for Dark Mode to 1 for Light Mode, written by
+  // setLightsForColorScheme(), and the viewport's width over its height,
+  // written on resize.
+  uniform float colorSchemeBlend;
+  uniform float viewportAspect;
 
   varying vec2 vNdc;
 
@@ -166,6 +176,7 @@ export const raymarchFragmentShader = /* glsl */ `
 
   ${primitivesChunk}
   ${cakeChunk}
+  ${vignetteChunk}
 
   // Where a ray stops: how far along it, in metres, which material it met,
   // and whether it hit at all.
@@ -783,7 +794,10 @@ export const raymarchFragmentShader = /* glsl */ `
     // A ray that misses the cake's bound never marches, and one that meets
     // it marches only from its entry to just past its exit.
     vec2 spanMeters = boundSpan(rayDirection, 0.0, rayOrigin);
-    if (spanMeters.y < 0.0) discard;
+    if (spanMeters.y < 0.0) {
+      gl_FragColor = vignetteBackdrop(vNdc);
+      return;
+    }
 
     // Two passes, so the march, the normal and the shading each have one
     // call site: a driver inlines a function at every call, and a copy of
@@ -820,7 +834,10 @@ export const raymarchFragmentShader = /* glsl */ `
         maxSteps
       );
       if (!hit.isHit) {
-        if (pass == 0) discard;
+        if (pass == 0) {
+          gl_FragColor = vignetteBackdrop(vNdc);
+          return;
+        }
         break;
       }
       vec3 point = origin + direction * hit.distanceMeters;
@@ -828,9 +845,16 @@ export const raymarchFragmentShader = /* glsl */ `
       // A flame emits its own light, after the lights as Three.js adds
       // totalEmissiveRadiance, and is neither shaded nor reads a normal.
       if (pass == 0 && hit.materialId > MATERIAL_FLAME_FIRST - 0.5) {
-        gl_FragColor = vec4(flameRadianceAt(hit.materialId, point), 1.0);
+        float flameVignette = vignetteWeight(vNdc);
+        gl_FragColor = vec4(
+          flameRadianceAt(hit.materialId, point) *
+            vignetteExposure(flameVignette) +
+            vignetteGlow(flameVignette),
+          1.0
+        );
         #include <tonemapping_fragment>
         #include <colorspace_fragment>
+        #include <dithering_fragment>
         return;
       }
 
@@ -900,8 +924,13 @@ export const raymarchFragmentShader = /* glsl */ `
       stepFactor = 1.0; // the glaze's march has always stepped the field
       maxSteps = GLAZE_MARCH_STEPS;
     }
-    gl_FragColor = vec4(outgoingLight, 1.0);
+    float vignette = vignetteWeight(vNdc);
+    gl_FragColor = vec4(
+      outgoingLight * vignetteExposure(vignette) + vignetteGlow(vignette),
+      1.0
+    );
     #include <tonemapping_fragment>
     #include <colorspace_fragment>
+    #include <dithering_fragment>
   }
 `;
