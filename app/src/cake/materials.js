@@ -79,11 +79,16 @@ const SOFT_RISE = 0.5;
 // layer's or topping's material may give a `rimMagenta`, 0 to 1, which
 // filters the back light and the sheen it catches towards magenta, as the
 // shader's RIM_MAGENTA_FILTER sets out; left out, it is 0, unfiltered. A
-// plate's material may give a `texture`, `"earthenware"`, `"stone"` or
-// `"wornMetal"`, which src/sdf/plate.js draws over its colour and
-// roughness, as src/cake/resolve.js numbers it; left out, the plate is
-// plain. A stone or earthenware plate's `holeStrength` and `holeCellMeters`
-// cut its pits. A second `accentColor`, an sRGB `#rrggbb` string, is the
+// plate's or topping's material may give a `reflectionFadeMeters`, the
+// distance, in metres, over which the reflection the shader marches from
+// it falls to 1/e, a shorter fade standing in for a rougher surface's blur
+// as well as a dimmer one; left out, or 0, it does not reflect, and a
+// layer's or decoration's material never does. A plate's material may give
+// a `texture`, `"earthenware"`, `"stone"` or `"wornMetal"`, which
+// src/sdf/plate.js draws over its colour and roughness, as
+// src/cake/resolve.js numbers it; left out, the plate is plain. A stone or
+// earthenware plate's `holeStrength` and `holeCellMeters` cut its pits. A
+// second `accentColor`, an sRGB `#rrggbb` string, is the
 // beige an `"earthenware"` plate mottles towards and the patina a
 // `"wornMetal"` one wears; a `"wornMetal"` one also gives its
 // `patinaCoverage`, 0 to 1, the noise threshold the patina passes, higher
@@ -187,6 +192,7 @@ export const MATERIALS = {
     metalness: 0.4,
     holeStrength: 0,
     holeCellMeters: 0,
+    reflectionFadeMeters: 0.03,
   },
   sacherSponge: {
     color: "#4a2c1a",
@@ -271,6 +277,7 @@ export const MATERIALS = {
     metalness: 0,
     holeStrength: 0,
     holeCellMeters: 0,
+    reflectionFadeMeters: 0.03,
     rise: SOFT_RISE,
     soft: true,
   },
@@ -347,6 +354,7 @@ export const MATERIALS = {
     metalness: 0,
     holeStrength: 0,
     holeCellMeters: 0,
+    reflectionFadeMeters: 0.16,
   },
   paper: {
     color: "#f2efe6",
@@ -368,6 +376,7 @@ export const MATERIALS = {
     metalness: 0,
     holeStrength: 0,
     holeCellMeters: 0,
+    reflectionFadeMeters: 0.08,
   },
   foil: {
     color: "#c9c9cc",
@@ -375,6 +384,7 @@ export const MATERIALS = {
     metalness: 1,
     holeStrength: 0,
     holeCellMeters: 0,
+    reflectionFadeMeters: 0.3,
   },
   brushedGold: {
     color: "#d4b36a",
@@ -382,6 +392,7 @@ export const MATERIALS = {
     metalness: 1,
     holeStrength: GOLD_HOLE_STRENGTH,
     holeCellMeters: METAL_HOLE_CELL_METERS,
+    reflectionFadeMeters: 0.12,
     texture: "wornMetal",
     accentColor: GOLD_PATINA_COLOR,
     patinaCoverage: GOLD_PATINA_COVERAGE,
@@ -394,6 +405,7 @@ export const MATERIALS = {
     metalness: 0,
     holeStrength: 0,
     holeCellMeters: 0,
+    reflectionFadeMeters: 0.08,
   },
   stone: {
     color: "#8c8b87",
@@ -418,6 +430,7 @@ export const MATERIALS = {
     metalness: 1,
     holeStrength: COPPER_HOLE_STRENGTH,
     holeCellMeters: METAL_HOLE_CELL_METERS,
+    reflectionFadeMeters: 0.12,
     texture: "wornMetal",
     accentColor: COPPER_PATINA_COLOR,
     patinaCoverage: COPPER_PATINA_COVERAGE,

@@ -191,6 +191,9 @@ export const plateChunk = /* glsl */ `
   uniform vec4 plateInclusionWeights;
   uniform float plateLipHeightMeters;
   uniform float plateMetalness;
+  // The distance over which its reflection falls to 1/e, in metres, 0 for
+  // none.
+  uniform float plateReflectionFadeMeters;
   uniform float plateRimRadiusMeters;
   uniform float plateRoughness;
   uniform float plateSweepHeightMeters;

@@ -21,7 +21,7 @@ whole image is one draw of one full-screen quad, which CLAUDE.md's
 [SDF raymarching, not triangles](../../../CLAUDE.md#sdf-raymarching-not-triangles)
 rules. Raised on 28 November 2026 in the joint item
 [Reflections, plate colour bounce and depth of field](../../done/backlog/20261128-reflections-and-depth-of-field.md),
-whose reflections half became [Plan 31](../31-reflections.md). **Not yet
+whose reflections half became [Plan 31](../../done/31-reflections.md). **Not yet
 researched or measured**: every cost below is a first impression.
 
 ## Recommended fix: a blur pass afterwards, by each pixel's distance from focus, after an ADR
@@ -54,7 +54,7 @@ source yet.
 
 ## When to pick it up
 
-- After [Plan 31](../31-reflections.md) is done and its frame times are
+- After [Plan 31](../../done/31-reflections.md) is done and its frame times are
   recorded, so the two per-pixel costs are measured one at a time.
 - After an ADR on the second pass, unless the precision spike above
   proves good enough.

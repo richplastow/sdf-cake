@@ -119,12 +119,18 @@ const PLATE_LENGTH_KEYS = [
   "inclusionCellMeters",
   "irregularityMeters",
   "lipHeightMeters",
+  "reflectionFadeMeters",
   "rimRadiusMeters",
   "sweepHeightMeters",
   "thicknessMeters",
 ];
 const PLATE_SURFACE_KEYS = ["holeStrength", "metalness", "roughness"];
-const TOPPING_LENGTH_KEYS = ["pileMeters", "roundingMeters", "thicknessMeters"];
+const TOPPING_LENGTH_KEYS = [
+  "pileMeters",
+  "reflectionFadeMeters",
+  "roundingMeters",
+  "thicknessMeters",
+];
 const TOPPING_SURFACE_KEYS = [
   "invisible",
   "rimMagenta",

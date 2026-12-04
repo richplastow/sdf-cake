@@ -325,7 +325,7 @@
       <div class="help-body">
         <h2>Help</h2>
         <p data-input="keyboard">
-          Use the keyboard and mouse to explore the cakes.
+          Use your keyboard and mouse to explore the cakes.
         </p>
         <ul data-input="keyboard">
           <li>
@@ -339,7 +339,7 @@
             on to the next cake at the end.
           </li>
           <li>
-            <kbd class="key-cap">&#x21E7;</kbd> + Left
+            Shift + Left <kbd class="key-cap">&#x21E7;</kbd>
             <kbd class="key-cap">&#x2B05;&#xFE0E;</kbd> goes back a cake from
             any step.
           </li>
@@ -354,13 +354,18 @@
         </ul>
         <p data-input="touch">
           Drag the vertical slider up and down to build the cake layer by layer.
-          Drag the Eaten slider along the bottom, or tap the left and right
+          Drag the horizontal slider along the bottom, or tap the left and right
           arrows, to eat it and walk between cakes. Drag with one finger to
           orbit the cake, drag with two fingers to pan, and pinch to zoom.
         </p>
-        <h2>Settings</h2>
+        <h2 style="margin-top: 1.5rem;">Settings</h2>
         <fieldset class="setting">
-          <legend>Theme</legend>
+          <legend>
+            Theme
+            <span class="hint" data-input="keyboard">
+              &mdash; Press <kbd class="key-cap">t</kbd>
+            </span>
+          </legend>
           <div class="setting-row">
             <div class="segmented">
               <label>
@@ -375,14 +380,16 @@
                 <input type="radio" name="theme" value="dark" />
                 <span>Dark</span>
               </label>
-          </div>
-            <span class="hint" data-input="keyboard">
-              Press <kbd class="key-cap">t</kbd>
-            </span>
+            </div>
           </div>
         </fieldset>
         <fieldset class="setting">
-          <legend>Turntable</legend>
+          <legend>
+            Turntable
+            <span class="hint" data-input="keyboard">
+              &mdash; Press <kbd class="key-cap">space</kbd>
+            </span>
+          </legend>
           <div class="setting-row">
             <div class="segmented">
               <label>
@@ -394,13 +401,15 @@
                 <span>Off</span>
               </label>
             </div>
-            <span class="hint" data-input="keyboard">
-              Press <kbd class="key-cap">space</kbd>
-            </span>
           </div>
         </fieldset>
         <fieldset class="setting">
-          <legend>Sliders and buttons</legend>
+          <legend>
+            Sliders and buttons
+            <span class="hint" data-input="keyboard">
+              &mdash; Press <kbd class="key-cap">escape</kbd>
+            </span>
+          </legend>
           <div class="setting-row">
             <div class="segmented">
               <label>
@@ -412,9 +421,6 @@
                 <span>Hide</span>
               </label>
             </div>
-            <span class="hint" data-input="keyboard">
-              Press <kbd class="key-cap">escape</kbd>
-            </span>
           </div>
         </fieldset>
       </div>

@@ -34,6 +34,13 @@ import { vignetteChunk } from "./vignette.js";
  *   refracted into it and marched a short way, without it, to the part
  *   beneath, which is shaded as any hit, absorbed by Beer–Lambert over the
  *   path through the part, and weighted by Schlick's Fresnel term.
+ * - A ray that hits a glossy plate or topping, one whose reflection fade
+ *   is above 0, is reflected and marched once more, a few fade distances
+ *   at most: what it hits, shaded as any hit, or a flame's own light,
+ *   takes the place of the environment in the sheen, weighted by Three.js's
+ *   single scattering and by the fade, e^(-distance / fade). A reflection
+ *   is never reflected, and a reflected ray that misses or runs out of
+ *   steps adds nothing.
  */
 export const raymarchFragmentShader = /* glsl */ `
   #include <common>
@@ -173,6 +180,19 @@ export const raymarchFragmentShader = /* glsl */ `
   // transmittance through one thickness, unitless, so its logarithm stays
   // finite.
   const float GLAZE_MIN_TRANSMITTANCE = 0.001;
+  // The march of the ray reflected from a glossy plate or topping: its
+  // most steps, and how far it goes, in fade distances, the part's
+  // reflection fade, unitless, where its weight, e^-3, is about 5%. The
+  // camera march needs its many steps only for a ray crawling along a
+  // face; a reflected ray crosses at most the bound, about 0.3 m, and one
+  // that crawls counts as a miss, a faint gap in a reflection, never a hole
+  // in the cake. First guesses, to tune by eye.
+  const int REFLECTION_MARCH_STEPS = 128;
+  const float REFLECTION_FADE_CUTOFF = 3.0;
+  // The factor on a plate's specular weight for what its reflected ray
+  // hits, unitless, capped so the weight never passes 1 per channel: a
+  // look, not physics, so a china plate shows the cake even face-on.
+  const float PLATE_REFLECTION_GAIN = 2.0;
 
   ${primitivesChunk}
   ${cakeChunk}
@@ -500,6 +520,13 @@ export const raymarchFragmentShader = /* glsl */ `
   // rim magenta mixes it in from white. First guess, to tune by eye.
   const vec3 RIM_MAGENTA_FILTER = vec3(1.2, 0.5, 0.85);
 
+  // The plate's colour bounced onto the cake, a fake: the irradiance it
+  // adds per unit of the plate's linear albedo, unitless, and the height
+  // above the plate, in metres, over which it falls to 1/e. Not scaled by
+  // the colour scheme. First guesses, to tune by eye.
+  const float PLATE_BOUNCE_IRRADIANCE = 0.5;
+  const float PLATE_BOUNCE_HEIGHT_METERS = 0.03;
+
   vec3 environmentRadianceAt(vec3 reflected, float roughness) {
     vec3 radiance = vec3(0.0);
     #if NUM_HEMI_LIGHTS > 0
@@ -531,13 +558,20 @@ export const raymarchFragmentShader = /* glsl */ `
   // cake's shadows leave out, as cakeFieldOf() takes it. A plate hit is
   // shaded with its normal bent by plateBumpNormal(), so a plate seen
   // through a translucent part is too; the shadow march keeps the
-  // geometric one.
+  // geometric one. It gives back, for main()'s reflected ray, the
+  // environment's radiance its sheen reflects, its unit shading normal in
+  // the world, and the indirect specular's single scattering, the weight
+  // Three.js gives any radiance reflected towards the viewer: the sheen it
+  // adds is their product.
   ReflectedLight shadeAt(
     float materialId,
     vec3 normal,
     vec3 point,
     vec3 toViewer,
-    int hidden
+    int hidden,
+    out vec3 environmentRadiance,
+    out vec3 shadingNormal,
+    out vec3 specularWeight
   ) {
     // A holed layer's cavities: their occlusion, faded in with the hole
     // strength up to AO_FADE_STRENGTH, warms the albedo by its depth, and
@@ -598,7 +632,7 @@ export const raymarchFragmentShader = /* glsl */ `
     // The geometry in view space, where Three.js keeps its lights, as
     // lights_fragment_begin takes it from a mesh's varyings.
     vec3 geometryPosition = (viewMatrix * vec4(point, 1.0)).xyz;
-    vec3 shadingNormal = normal;
+    shadingNormal = normal;
     if (abs(materialId - MATERIAL_PLATE) < 0.5) {
       shadingNormal = plateBumpNormal(normal, point, plateWear);
     }
@@ -692,6 +726,20 @@ export const raymarchFragmentShader = /* glsl */ `
       }
       #pragma unroll_loop_end
     #endif
+    // The plate's colour bounced onto every other part, a fake standing in
+    // for the diffuse bounce a single reflected ray cannot see: weighted
+    // for the normal as r187's getHemisphereLightIrradiance() weights its
+    // ground colour, so a side takes half and an underside all of it, and
+    // fading with the height above the plate, on which the stack stands at
+    // y = 0. A cake with no plate takes none.
+    if (
+      plateBoundRadiusMeters > 0.0 &&
+      abs(materialId - MATERIAL_PLATE) >= 0.5
+    ) {
+      irradiance += plateColor * PLATE_BOUNCE_IRRADIANCE *
+        (0.5 - 0.5 * normal.y) *
+        exp(-max(point.y, 0.0) / PLATE_BOUNCE_HEIGHT_METERS);
+    }
     RE_IndirectDiffuse(
       irradiance * shadeTint,
       geometryPosition,
@@ -704,13 +752,15 @@ export const raymarchFragmentShader = /* glsl */ `
 
     // The environment as indirect specular. The hemisphere's irradiance
     // has gone to the diffuse term above, so this takes an irradiance and
-    // a clearcoat radiance of 0, and adds the radiance times the single
-    // scattering alone.
+    // a clearcoat radiance of 0, which adds the radiance times the single
+    // scattering alone (r187's RE_IndirectSpecular_Physical()). A radiance
+    // of 1, into a scratch ReflectedLight, gives that single scattering as
+    // the weight, so the environment's radiance and a reflected ray's hit
+    // can each be weighted by it.
+    ReflectedLight unitSpecular =
+      ReflectedLight(vec3(0.0), vec3(0.0), vec3(0.0), vec3(0.0));
     RE_IndirectSpecular(
-      rimFilter * sheenShare * grazingShare * environmentRadianceAt(
-        reflect(-geometryViewDir, geometryNormal),
-        material.roughness
-      ),
+      vec3(1.0),
       vec3(0.0),
       vec3(0.0),
       geometryPosition,
@@ -718,8 +768,15 @@ export const raymarchFragmentShader = /* glsl */ `
       geometryViewDir,
       geometryClearcoatNormal,
       material,
-      reflectedLight
+      unitSpecular
     );
+    specularWeight = unitSpecular.indirectSpecular;
+    environmentRadiance = rimFilter * sheenShare * grazingShare *
+      environmentRadianceAt(
+        reflect(-geometryViewDir, geometryNormal),
+        material.roughness
+      );
+    reflectedLight.indirectSpecular += specularWeight * environmentRadiance;
 
     // A holed layer's cavities, occluded once both indirect terms are in,
     // as Three.js's aomap_fragment chunk applies an occlusion map: the
@@ -803,12 +860,15 @@ export const raymarchFragmentShader = /* glsl */ `
     // call site: a driver inlines a function at every call, and a copy of
     // each per pass makes a shader slow to compile, or one that crashes
     // some mobile compilers. Pass 0 marches from the camera and shades the
-    // hit. Pass 1 runs only beneath a translucent part: it marches the
-    // refracted ray, with the part hidden, at most
-    // GLAZE_MAX_DISTANCE_PER_THICKNESS reaches, and shades the part
-    // beneath; where it meets nothing, the part shades opaque. The loop
-    // starts at a zero the compiler cannot prove, as in normalAt(), so it
-    // is never unrolled.
+    // hit. Pass 1 runs only after a hit on a translucent or a glossy part.
+    // Beneath a translucent part it marches the refracted ray, with the
+    // part hidden, at most GLAZE_MAX_DISTANCE_PER_THICKNESS reaches, and
+    // shades the part beneath; where it meets nothing, the part shades
+    // opaque. From a part whose reflection fade is above 0, the plate or
+    // the topping, and never a translucent one, it marches the reflected
+    // ray instead, and blends what it hits into the sheen. The loop starts
+    // at a zero the compiler cannot prove, as in normalAt(), so it is never
+    // unrolled.
     vec3 origin = rayOrigin;
     vec3 direction = rayDirection;
     float startMeters = spanMeters.x;
@@ -823,6 +883,17 @@ export const raymarchFragmentShader = /* glsl */ `
     float thicknessMeters = 0.0;
     float translucency = 0.0;
     vec3 outgoingLight = vec3(0.0);
+    vec3 environmentRadiance = vec3(0.0);
+    vec3 shadingNormal = vec3(0.0);
+    vec3 specularWeight = vec3(0.0);
+    // Pass 0's environment radiance and specular weight, kept from pass
+    // 1's shading, which overwrites them, and the reflection's fade, in
+    // metres, and gain, unitless, for a reflection pass.
+    vec3 surfaceEnvironmentRadiance = vec3(0.0);
+    vec3 surfaceSpecularWeight = vec3(0.0);
+    bool isReflection = false;
+    float reflectionFadeMeters = 0.0;
+    float reflectionGain = 1.0;
     for (int pass = min(decorationCount, 0); pass < 2; pass++) {
       Hit hit = march(
         origin,
@@ -843,8 +914,11 @@ export const raymarchFragmentShader = /* glsl */ `
       vec3 point = origin + direction * hit.distanceMeters;
 
       // A flame emits its own light, after the lights as Three.js adds
-      // totalEmissiveRadiance, and is neither shaded nor reads a normal.
-      if (pass == 0 && hit.materialId > MATERIAL_FLAME_FIRST - 0.5) {
+      // totalEmissiveRadiance, and is neither shaded nor reads a normal:
+      // seen from the camera, it is the fragment's colour, and seen in a
+      // reflection, the reflected ray's light.
+      bool isFlame = hit.materialId > MATERIAL_FLAME_FIRST - 0.5;
+      if (pass == 0 && isFlame) {
         float flameVignette = vignetteWeight(vNdc);
         gl_FragColor = vec4(
           flameRadianceAt(hit.materialId, point) *
@@ -858,34 +932,62 @@ export const raymarchFragmentShader = /* glsl */ `
         return;
       }
 
-      vec3 normal = normalAt(point, hidden);
-      ReflectedLight light = shadeAt(
-        hit.materialId,
-        normal,
-        point,
-        -direction,
-        hidden
-      );
-      if (pass == 1) {
-        outgoingLight = throughTranslucent(
-          surface,
-          totalOf(light),
-          rayDirection,
-          surfaceNormal,
-          partColor,
-          thicknessMeters,
-          hit.distanceMeters,
-          translucency
+      vec3 hitLight = vec3(0.0);
+      if (isReflection && isFlame) {
+        hitLight = flameRadianceAt(hit.materialId, point);
+      } else {
+        vec3 normal = normalAt(point, hidden);
+        ReflectedLight light = shadeAt(
+          hit.materialId,
+          normal,
+          point,
+          -direction,
+          hidden,
+          environmentRadiance,
+          shadingNormal,
+          specularWeight
         );
+        hitLight = totalOf(light);
+        if (pass == 0) {
+          surface = light;
+          surfaceNormal = normal;
+        }
+      }
+      if (pass == 1) {
+        if (isReflection) {
+          // The hit replaces the sheen's environment along the reflected
+          // ray by the fade, so nothing counts twice, and the sum never
+          // drops below 0, as the sheen pass 0 added is the specular
+          // weight times that environment, and the gain only raises the
+          // hit's weight, capped at 1.
+          float fade = exp(-hit.distanceMeters / reflectionFadeMeters);
+          vec3 hitWeight =
+            min(surfaceSpecularWeight * reflectionGain, vec3(1.0));
+          outgoingLight += fade * (
+            hitWeight * hitLight -
+            surfaceSpecularWeight * surfaceEnvironmentRadiance
+          );
+        } else {
+          outgoingLight = throughTranslucent(
+            surface,
+            hitLight,
+            rayDirection,
+            surfaceNormal,
+            partColor,
+            thicknessMeters,
+            hit.distanceMeters,
+            translucency
+          );
+        }
         break;
       }
-      surface = light;
-      surfaceNormal = normal;
-      outgoingLight = totalOf(light);
+      outgoingLight = hitLight;
+      surfaceEnvironmentRadiance = environmentRadiance;
+      surfaceSpecularWeight = specularWeight;
 
       // Only a hit on a translucent topping, its own id alone, never a
       // decoration's above it, on a translucent layer or on a translucent
-      // slot's decoration runs the second pass.
+      // slot's decoration refracts in the second pass.
       float reachMeters = 0.0;
       int partHidden = HIDE_NONE;
       if (abs(hit.materialId - MATERIAL_TOPPING) < 0.5) {
@@ -914,15 +1016,49 @@ export const raymarchFragmentShader = /* glsl */ `
         reachMeters = thicknessMeters;
         partHidden = HIDE_DECORATION_FIRST + slot;
       }
-      if (translucency <= 0.0) break;
-      origin = point;
-      direction = refract(rayDirection, normal, 1.0 / GLAZE_IOR);
+      if (translucency > 0.0) {
+        origin = point;
+        direction = refract(rayDirection, surfaceNormal, 1.0 / GLAZE_IOR);
+        startMeters = 0.0;
+        endMeters = GLAZE_MAX_DISTANCE_PER_THICKNESS *
+          max(reachMeters, SURFACE_EPSILON_METERS);
+        hidden = partHidden;
+        stepFactor = 1.0; // the glaze's march has always stepped the field
+        maxSteps = GLAZE_MARCH_STEPS;
+        continue;
+      }
+
+      // Only an opaque hit on the plate or the topping, its own id alone,
+      // reflects, and only where its reflection fade is above 0. The ray
+      // reflects about the shading normal, so a worn plate's bumps bend
+      // it, and starts off the surface along the geometric normal, as the
+      // shadow march does; a direction the bumps turn below the geometric
+      // normal's tangent plane marches nothing. It takes the camera march's
+      // step factor, and ends where it leaves the bound or a few fade
+      // distances out, whichever is nearer.
+      if (abs(hit.materialId - MATERIAL_PLATE) < 0.5) {
+        reflectionFadeMeters = plateReflectionFadeMeters;
+        reflectionGain = PLATE_REFLECTION_GAIN;
+      } else if (abs(hit.materialId - MATERIAL_TOPPING) < 0.5) {
+        reflectionFadeMeters = toppingReflectionFadeMeters;
+      }
+      vec3 reflected = reflect(rayDirection, shadingNormal);
+      if (
+        reflectionFadeMeters <= 0.0 ||
+        dot(reflected, surfaceNormal) < 0.0
+      ) {
+        break;
+      }
+      origin = point + surfaceNormal * SHADOW_NORMAL_OFFSET_METERS;
+      direction = reflected;
       startMeters = 0.0;
-      endMeters = GLAZE_MAX_DISTANCE_PER_THICKNESS *
-        max(reachMeters, SURFACE_EPSILON_METERS);
-      hidden = partHidden;
-      stepFactor = 1.0; // the glaze's march has always stepped the field
-      maxSteps = GLAZE_MARCH_STEPS;
+      endMeters = min(
+        boundSpan(reflected, 0.0, origin).y,
+        REFLECTION_FADE_CUTOFF * reflectionFadeMeters
+      );
+      hidden = HIDE_NONE;
+      maxSteps = REFLECTION_MARCH_STEPS;
+      isReflection = true;
     }
     float vignette = vignetteWeight(vNdc);
     gl_FragColor = vec4(

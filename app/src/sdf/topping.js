@@ -45,6 +45,9 @@ export const toppingChunk = /* glsl */ `
   uniform float toppingDripWaves;
   uniform float toppingPileMeters;
   uniform float toppingRadiusMeters;
+  // The distance over which its reflection falls to 1/e, in metres, 0 for
+  // none.
+  uniform float toppingReflectionFadeMeters;
   uniform float toppingRimMagenta; // 0 to 1, unitless
   uniform float toppingRoughness;
   uniform float toppingRoundingMeters;

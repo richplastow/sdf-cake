@@ -1,7 +1,7 @@
 # Reflections, plate colour bounce and depth of field
 
 > **Superseded** on 2026-12-04: the reflections and the plate colour
-> bounce became [Plan 31](../../todo/31-reflections.md), and the depth of field
+> bounce became [Plan 31](../31-reflections.md), and the depth of field
 > its own item,
 > [Depth of field](../../todo/backlog/20261128-depth-of-field.md).
 
@@ -69,5 +69,5 @@ Notes:
 - **2026-12-04T21:10:00Z** — **superseded**: split in two, so the
   reflections could be planned without the depth of field's ADR: the
   reflections and the plate colour bounce as
-  [Plan 31](../../todo/31-reflections.md), the depth of field as
+  [Plan 31](../31-reflections.md), the depth of field as
   [its own backlog item](../../todo/backlog/20261128-depth-of-field.md).

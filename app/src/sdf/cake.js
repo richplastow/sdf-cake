@@ -489,6 +489,7 @@ export const createCakeUniforms = () => ({
   plateInclusionWeights: { value: new Float32Array(4) },
   plateLipHeightMeters: { value: 0 },
   plateMetalness: { value: 0 },
+  plateReflectionFadeMeters: { value: 0 },
   plateRimRadiusMeters: { value: 0 },
   plateRoughness: { value: 0 },
   plateSweepHeightMeters: { value: 0 },
@@ -512,6 +513,7 @@ export const createCakeUniforms = () => ({
   toppingDripWaves: { value: 0 },
   toppingPileMeters: { value: 0 },
   toppingRadiusMeters: { value: 0 },
+  toppingReflectionFadeMeters: { value: 0 },
   toppingRimMagenta: { value: 0 },
   toppingRoughness: { value: 0 },
   toppingRoundingMeters: { value: 0 },
@@ -636,6 +638,10 @@ export const writeCakeUniforms = (uniforms, values) => {
   }
   uniforms.plateLipHeightMeters.value = Math.max(plate.lipHeightMeters, 0);
   uniforms.plateMetalness.value = plate.metalness;
+  uniforms.plateReflectionFadeMeters.value = Math.max(
+    plate.reflectionFadeMeters,
+    0,
+  );
   uniforms.plateRimRadiusMeters.value = Math.max(plate.rimRadiusMeters, 0);
   uniforms.plateRoughness.value = plate.roughness;
   uniforms.plateSweepHeightMeters.value = Math.max(
@@ -656,6 +662,10 @@ export const writeCakeUniforms = (uniforms, values) => {
   uniforms.toppingDripWaves.value = topping.dripWaves;
   uniforms.toppingPileMeters.value = Math.max(topping.pileMeters, 0);
   uniforms.toppingRadiusMeters.value = Math.max(topping.radiusMeters, 0);
+  uniforms.toppingReflectionFadeMeters.value = Math.max(
+    topping.reflectionFadeMeters,
+    0,
+  );
   uniforms.toppingRimMagenta.value = Math.min(
     Math.max(topping.rimMagenta, 0),
     1,

@@ -117,6 +117,9 @@ export const EATEN_MAX_RADIANS = FULL_TURN_RADIANS - SLIVER_RADIANS;
  *   all 0 for none; its `inclusionCellMeters` takes its volume as a
  *   cylinder of its rim radius and thickness, and its `inclusionWeights`
  *   number four.
+ * - The plate's `reflectionFadeMeters`, the distance in metres over which
+ *   its reflection falls to 1/e, is its material's, 0, no reflection, if
+ *   it gives none.
  * - A cake with no plate resolves to a plate of all zeros, coloured
  *   `#000000`, with `texture` 0.
  * - The cake's `biteShare` is 1 where the recipe's `biteDontSlice` is
@@ -139,9 +142,11 @@ export const EATEN_MAX_RADIANS = FULL_TURN_RADIANS - SLIVER_RADIANS;
  *   push the coat further out, in radius, and by the same plus its pile
  *   and its tallest decoration at the top, as writeCakeBounds() works
  *   them out, and by its wonkiness's reach, in radius and at the top.
- * - The topping's `rimMagenta`, 0 to 1, is its material's, defaulting to 0;
- *   its `translucency`, 0 to 1, defaults to 0, opaque, and its
- *   `invisible` is 1 where the recipe's `isInvisible` hides it, else 0.
+ * - The topping's `reflectionFadeMeters`, in metres, is its material's,
+ *   defaulting to 0, no reflection, as the plate's is; its `rimMagenta`, 0
+ *   to 1, is its material's, defaulting to 0; its `translucency`, 0 to 1,
+ *   is its recipe's, defaulting to 0, opaque; and its `invisible` is 1
+ *   where the recipe's `isInvisible` hides it, else 0.
  * - Colours stay sRGB `#rrggbb` strings, as the palette gives them.
  * @param recipe A recipe, as src/cake/recipes.js holds them.
  * @returns The resolved cake: `plate`, `layers`, `topping`,
@@ -275,7 +280,10 @@ export const eatenRadiansForFraction = (fraction) =>
  *   most `DECORATION_SLOTS`.
  * - Every material it names, the plate's, the topping's and each layer's,
  *   is in the palette.
- * - The topping's `translucency`, where given, lies within 0 and 1.
+ * - The topping's `translucency`, where given, lies within 0 and 1, and
+ *   is 0 where its material reflects, with a `reflectionFadeMeters` above
+ *   0: the shader refracts beneath a translucent part or reflects from a
+ *   glossy one, never both.
  * - The topping's `dripWaves` is a whole number, and its drip term, half
  *   its `dripMeters` times its waves over the least radius a drip can end
  *   on, any layer's either radius less its rounding, is at most
@@ -373,6 +381,15 @@ export const validateRecipe = (recipe) => {
   if (topping) {
     if (!isFraction(topping.translucency ?? 0)) {
       problems.push("The topping's translucency lies outside 0 to 1.");
+    }
+    if (
+      (topping.translucency ?? 0) > 0 &&
+      (MATERIALS[topping.material]?.reflectionFadeMeters ?? 0) > 0
+    ) {
+      problems.push(
+        "The topping is translucent, but its material reflects, and a " +
+          "part does one or the other.",
+      );
     }
     if (!Number.isInteger(topping.dripWaves)) {
       problems.push("The topping's drip waves are not a whole number.");
@@ -629,8 +646,9 @@ const isFraction = (value) => value >= 0 && value <= 1;
 /** #### Resolves a recipe's plate, or its lack of one, to plain numbers
  * @param plate The recipe's plate, or `null` for none.
  * @returns The plate's lengths in metres, colour, roughness, metalness,
- *   texture id, accent colour, patina and crumb, as resolveRecipe() sets
- *   out; all zeros, coloured `#000000`, for no plate.
+ *   reflection fade in metres, texture id, accent colour, patina and
+ *   crumb, as resolveRecipe() sets out; all zeros, coloured `#000000`, for
+ *   no plate.
  */
 const resolvePlate = (plate) => {
   if (!plate) {
@@ -643,6 +661,7 @@ const resolvePlate = (plate) => {
       color: NO_PART_COLOR,
       roughness: 0,
       metalness: 0,
+      reflectionFadeMeters: 0,
       holeStrength: 0,
       holeCellMeters: 0,
       inclusionCellMeters: 0,
@@ -671,6 +690,7 @@ const resolvePlate = (plate) => {
     color: material.color,
     roughness: material.roughness,
     metalness: material.metalness,
+    reflectionFadeMeters: material.reflectionFadeMeters ?? 0,
     holeStrength: material.holeStrength,
     holeCellMeters: material.holeCellMeters,
     inclusionCellMeters: total > 0 ? Math.cbrt(volumeMeters3 / total) : 0,
@@ -689,9 +709,9 @@ const resolvePlate = (plate) => {
  * @param crown The resolved layer with the highest top, or `null` for a
  *   cake with no layers, which has nothing to coat.
  * @returns The topping's base and crown radius, its coverage, lengths in
- *   metres, wave count, colour, rim magenta, roughness and translucency;
- *   all zeros,
- *   coloured `#000000`, for no topping.
+ *   metres, wave count, colour, reflection fade in metres, rim magenta,
+ *   roughness and translucency; all zeros, coloured `#000000`, for no
+ *   topping.
  */
 const resolveTopping = (topping, crown) => {
   if (!topping || !crown) {
@@ -705,6 +725,7 @@ const resolveTopping = (topping, crown) => {
       dripMeters: 0,
       dripWaves: 0,
       color: NO_PART_COLOR,
+      reflectionFadeMeters: 0,
       rimMagenta: 0,
       roughness: 0,
       translucency: 0,
@@ -722,6 +743,7 @@ const resolveTopping = (topping, crown) => {
     dripMeters: topping.dripMeters,
     dripWaves: topping.dripWaves,
     color: material.color,
+    reflectionFadeMeters: material.reflectionFadeMeters ?? 0,
     rimMagenta: material.rimMagenta ?? 0,
     roughness: material.roughness,
     translucency: topping.translucency ?? 0,
