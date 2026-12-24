@@ -25,8 +25,8 @@
  * Dark, kept in `localStorage`. The round Menu button at the top left, H and
  * ? open a modal Help and Settings dialog, which X closes, holding the same
  * three settings, the colour scheme, the turntable and the controls, as
- * toggles; the tour is paused while it is open. Each presentation cake with
- * a script,
+ * toggles, then a WebGL / WebGPU toggle that nothing reads yet; the tour is
+ * paused while it is open. Each presentation cake with a script,
  * src/tour/scripts.js, captions where its sliders are, and autoplays,
  * src/tour/autoplay.js: the visitor's own arrow or slider pauses it, and the
  * Play/Pause button at the top right, or the P key, resumes it. There the

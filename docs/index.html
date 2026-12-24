@@ -423,6 +423,26 @@
             </div>
           </div>
         </fieldset>
+        <fieldset class="setting">
+          <legend>
+            Rendering engine
+            <span class="hint" data-input="keyboard">
+              &mdash; Press <kbd class="key-cap">r</kbd>
+            </span>
+          </legend>
+          <div class="setting-row">
+            <div class="segmented">
+              <label>
+                <input type="radio" name="renderer" value="webgl" checked />
+                <span>WebGL</span>
+              </label>
+              <label>
+                <input type="radio" name="renderer" value="webgpu" />
+                <span>WebGPU</span>
+              </label>
+            </div>
+          </div>
+        </fieldset>
       </div>
     </dialog>
     <dialog class="tour-dialog" data-page="welcome">
