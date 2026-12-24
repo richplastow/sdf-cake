@@ -12,7 +12,7 @@ type: plan
   resolution, to hold 30 frames a second, and the dialog shows each
   lever's level as it changes, disabled. In Manual, the visitor sets
   each. The cake stays in view and in motion behind it.
-- Why: [Plan 32](./32-frame-passes.md) gives the levers but only a query
+- Why: [Plan 32](../done/32-frame-passes.md) gives the levers but only a query
   string to pull them, and today's adaptive render scale has one lever,
   which on a slow phone ends at a badly pixellated canvas. Auto spreads
   the loss across the soft terms first, and keeps the worst pixellation

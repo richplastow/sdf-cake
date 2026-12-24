@@ -11,8 +11,11 @@ import {
   ShaderMaterial,
   UniformsLib,
   UniformsUtils,
+  Vector2,
+  Vector3,
 } from "three";
 import { raymarchFragmentShader } from "../raymarch/fragment.js";
+import { FRAME_MODES, TERM_MODES } from "../raymarch/frame-terms.js";
 import { quadVertexShader } from "../raymarch/vertex.js";
 import { createCakeUniforms } from "../sdf/cake.js";
 
@@ -29,6 +32,10 @@ const QUAD_SIZE_CLIP = 2; // the quad spans clip space, -1 to 1
  *   writes too, fades the vignette. `viewportAspect`, the canvas's width
  *   over its height, is written by resize() in src/main.js. The material
  *   has `dithering: true`, so the vignette's bands do not step.
+ * - `frameMode`, the three term modes, `drawingBufferSize`, `termFactors`
+ *   and the four samplers of the split frame are written by drawFrame(),
+ *   src/scene/frame-targets.js, for each draw. A `null` sampler binds an
+ *   empty texture.
  * - UniformsUtils.merge() clones each Color, matrix, vector and texture it
  *   is given, those in an array included, but passes a Float32Array by
  *   reference. The camera's two matrices, which the shader must read live,
@@ -46,8 +53,18 @@ export const createRaymarchQuad = (camera) => {
     UniformsLib.lights,
     { colorSchemeBlend: { value: 0 } },
     { dfgLUT: { value: null } },
+    { drawingBufferSize: { value: new Vector2() } },
+    { frameMode: { value: FRAME_MODES.direct } },
     { grazingDim: { value: 0 } },
+    { occlusionMode: { value: TERM_MODES.inline } },
+    { occlusionTexture: { value: null } },
+    { reflectionsMode: { value: TERM_MODES.inline } },
+    { reflectionsTexture: { value: null } },
+    { shadowsMode: { value: TERM_MODES.inline } },
+    { shadowsTexture: { value: null } },
     { sheenTint: { value: new Color() } },
+    { surfaceTexture: { value: null } },
+    { termFactors: { value: new Vector3() } },
     { viewportAspect: { value: 1 } },
     createCakeUniforms(),
   ]);

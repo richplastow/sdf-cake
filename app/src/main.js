@@ -33,6 +33,13 @@
  * visitor's moves keep to autoplay's path, src/tour/path.js, one stop at a
  * time, and a blocked one prompts the key that works. The camera stays fitted
  * to the cake. That is the whole of Presentation Mode, the only mode so far.
+ *
+ * A frame is one draw of the quad to the canvas, or, when a soft term is
+ * asked for at a lower resolution, several passes, some to render targets
+ * (src/scene/frame-passes.js, ADR 004). The page's query string sets the
+ * quality at load, src/scene/quality.js: `shadows`, `occlusion` and
+ * `reflections` (`max`, `half`, `quarter`, `eighth` or `off`),
+ * `resolution` (`auto`, `max`, `full`, `half` or `third`) and `split=on`.
  */
 
 import {
@@ -88,13 +95,22 @@ import {
   saveColorSchemeMode,
   stepColorSchemeBlend,
 } from "./scene/color-scheme.js";
+import { framePassesOf } from "./scene/frame-passes.js";
+import {
+  createFrameTargets,
+  drawFrame,
+  isSplitSupported,
+  targetOf,
+} from "./scene/frame-targets.js";
 import { createLights, setLightsForColorScheme } from "./scene/lights.js";
 import { createRaymarchQuad } from "./scene/quad.js";
+import { qualityOfQuery } from "./scene/quality.js";
 import {
   createRenderScaleState,
   createZoomState,
   drawnPixelRatioOf,
   renderScaleCeilingOf,
+  renderScaleOf,
   START_RENDER_SCALE,
   stepLowestRatio,
   stepRenderScale,
@@ -228,17 +244,13 @@ const MIN_ZOOM_RATIO = 0.375;
 // fits round the cake, unitless: the view's centre never passes the cake's
 // edge, on any cake.
 const PAN_LIMIT_RATIO = 1;
-// Whether the render scale adapts to the frame time. When false, it holds
-// at START_RENDER_SCALE, capped at the ceiling, so a frame-time
-// measurement compares like with like.
-const IS_RENDER_SCALE_ADAPTIVE = true;
 // Caps the render scale's ceiling, in drawing-buffer pixels per reference
 // CSS pixel (the CSS pixel at 100 % browser zoom), on high-density
-// screens: the shader runs once per pixel, so a device pixel ratio of 3
-// costs over twice the work of 2, for detail the eye barely sees. At 2, the
-// Black Forest took 24.0 ms a frame on the M4, against 16.7 ms at 1: the
-// adaptive render scale climbs towards the ceiling only while frames stay
-// fast.
+// screens: the shader runs once per pixel of each pass, so a device pixel
+// ratio of 3 costs over twice the work of 2, for detail the eye barely
+// sees. At 2, the Black Forest took 24.0 ms a frame on the M4, against
+// 16.7 ms at 1: the adaptive render scale climbs towards the ceiling only
+// while frames stay fast.
 const MAX_PIXEL_RATIO = 2;
 
 // The tilt stops where the view looks straight down or straight up the
@@ -287,6 +299,12 @@ rig.add(
 );
 const quad = createRaymarchQuad(camera);
 scene.add(rig, quad);
+
+// The quality the query string asks for, and the passes that draw it,
+// worked out once: nothing changes it after load.
+const quality = qualityOfQuery(location.search);
+const framePasses = framePassesOf(isSplitSupported(renderer), quality);
+const frameTargets = createFrameTargets();
 
 // Light Mode lights the scene brighter and flatter than Dark Mode. The mode,
 // System, Light or Dark, is the one kept in `localStorage`, read here, before
@@ -340,12 +358,16 @@ const cycleColorScheme = () => {
  * - Waits for the compile and link through Three.js's compileAsync(),
  *   which polls without blocking the page where the browser offers
  *   KHR_parallel_shader_compile, so the loading screen's spinner turns.
+ * - Where the frame is split, compiles the variant that draws to a target
+ *   too, as Three.js builds one with no tone mapping and a linear colour
+ *   space, so its compile does not stall the first frame. It comes after
+ *   the canvas's, so `renderer.info.programs[0]` is the canvas's.
  * - Logs the fragment uniform vectors the program uses beside the
- *   device's limit, and the time the compile and link took, in
- *   milliseconds, with `console.warn()` when the count is over. Where the
+ *   device's limit, and the time each compile and link took, in
+ *   milliseconds, with `console.warn()` when the count is over. Where a
  *   program failed to link, Three.js has logged its own error and nothing
  *   can be listed, so it logs nothing.
- * @returns Whether the program linked.
+ * @returns Whether every program linked.
  */
 const compileShader = async () => {
   const spinWaitSeconds = spinWaitSecondsOf({
@@ -372,9 +394,20 @@ const compileShader = async () => {
   }
   const vectors = uniformVectorsOf(uniforms);
   const limit = renderer.capabilities.maxFragmentUniforms;
-  const message =
+  let message =
     `Fragment uniforms: ${vectors} of ${limit} vectors; ` +
     `compiled and linked in ${compileMs} ms`;
+  // A split frame has more than its one direct pass.
+  if (framePasses.length > 1) {
+    const splitStartMs = performance.now();
+    renderer.setRenderTarget(targetOf("surface", frameTargets));
+    await renderer.compileAsync(scene, camera);
+    renderer.setRenderTarget(null);
+    const split = renderer.info.programs.at(-1).program;
+    if (!gl.getProgramParameter(split, gl.LINK_STATUS)) return false;
+    const splitMs = Math.round(performance.now() - splitStartMs);
+    message += `, and the variant for targets in ${splitMs} ms`;
+  }
   if (vectors > limit) console.warn(message);
   else console.info(message);
   return true;
@@ -965,11 +998,24 @@ const readPixelRatio = () => {
 const renderScaleCeilingNow = () =>
   renderScaleCeilingOf(zoomState.lowestRatio, MAX_PIXEL_RATIO);
 
+// Holds a pinned resolution's scale, which the adaptive one never moves.
+// Call it after readPixelRatio().
+const holdPinnedScale = () => {
+  renderScaleState.scale = renderScaleOf(
+    renderScaleCeilingNow(),
+    quality.resolution,
+  );
+};
+
 const loadPixelRatio = readPixelRatio();
-renderScaleState.scale = Math.min(
-  renderScaleState.scale,
-  renderScaleCeilingNow(),
-);
+if (quality.resolution === "auto") {
+  renderScaleState.scale = Math.min(
+    renderScaleState.scale,
+    renderScaleCeilingNow(),
+  );
+} else {
+  holdPinnedScale();
+}
 // The pixel ratio the renderer draws at, in pixels per CSS pixel.
 let drawnPixelRatio = drawnPixelRatioOf(
   zoomState.lowestRatio,
@@ -1326,14 +1372,14 @@ const renderFrame = (timestampMs) => {
   stepViewReset(pausedDeltaSeconds, viewReset, view);
   stepPanSnapback(pausedDeltaSeconds);
   placeView();
-  // The render scale follows the frame time once the loading screen has
-  // begun to fade, so the first draw's stall never counts. Setting the
-  // pixel ratio resizes, and so clears, the canvas, so it comes before the
-  // frame is drawn.
+  // The render scale, unless pinned, follows the frame time once the
+  // loading screen has begun to fade, so the first draw's stall never
+  // counts. Setting the pixel ratio resizes, and so clears, the canvas, so
+  // it comes before the frame is drawn.
   const pixelRatio = readPixelRatio();
   const renderScaleCeiling = renderScaleCeilingNow();
-  if (!IS_RENDER_SCALE_ADAPTIVE) {
-    renderScaleState.scale = Math.min(START_RENDER_SCALE, renderScaleCeiling);
+  if (quality.resolution !== "auto") {
+    holdPinnedScale();
   } else if (!isLoading) {
     stepRenderScale(renderScaleState, renderScaleCeiling, deltaSeconds);
   }
@@ -1346,7 +1392,14 @@ const renderFrame = (timestampMs) => {
     drawnPixelRatio = nextPixelRatio;
     renderer.setPixelRatio(nextPixelRatio);
   }
-  renderer.render(scene, camera);
+  drawFrame(
+    camera,
+    framePasses,
+    renderer,
+    scene,
+    frameTargets,
+    quad.material.uniforms,
+  );
   if (isLoading && stepLoading(loadingState, deltaSeconds)) {
     isLoading = false;
     loading.dataset.loaded = "";

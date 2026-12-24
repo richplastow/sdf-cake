@@ -38,6 +38,15 @@ export const MIN_RENDER_SCALE = 0.35;
 /** The render scale the app starts at, in pixels per reference CSS pixel. */
 export const START_RENDER_SCALE = 1;
 
+// The scale each pinned resolution level asks for, before the ceiling caps
+// it, in pixels per reference CSS pixel.
+const PINNED_RENDER_SCALES = {
+  full: 1,
+  half: 0.5,
+  max: Infinity,
+  third: MIN_RENDER_SCALE,
+};
+
 /** #### Creates the zoom state, which remembers the reference ratio
  * - The reference ratio is the lowest `devicePixelRatio` seen, taken as the
  *   ratio at 100 % browser zoom. The CSS pixel at that ratio is the
@@ -69,6 +78,17 @@ export const stepLowestRatio = (ratio, state) => {
  */
 export const renderScaleCeilingOf = (lowestRatio, maxRatio) =>
   Math.min(lowestRatio, maxRatio);
+
+/** #### Gives the render scale a pinned resolution level holds
+ * @param ceiling The greatest render scale, in pixels per reference CSS
+ *   pixel.
+ * @param level `"max"`, `"full"`, `"half"` or `"third"`, never `"auto"`,
+ *   as src/scene/quality.js names them.
+ * @returns The level's scale, capped at the ceiling, in pixels per
+ *   reference CSS pixel.
+ */
+export const renderScaleOf = (ceiling, level) =>
+  Math.min(PINNED_RENDER_SCALES[level], ceiling);
 
 /** #### Gives the pixel ratio to draw at, per actual CSS pixel
  * @param lowestRatio The reference ratio, as the zoom state holds it.

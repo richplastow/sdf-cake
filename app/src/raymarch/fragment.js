@@ -2,13 +2,14 @@
  * @fileoverview
  * The fragment shader that raymarches the cake's field from the camera and
  * shades the surface it hits with Three.js's physical shading chunks, lit
- * by the scene's lights.
+ * by the scene's lights, in one draw or in passes.
  */
 
 import { WONKY_GRADIENT } from "../cake/wonky.js";
 import { cakeChunk } from "../sdf/cake.js";
 import { toGlslFloat } from "../sdf/decorations.js";
 import { primitivesChunk } from "../sdf/primitives.js";
+import { frameTermsChunk } from "./frame-terms.js";
 import { vignetteChunk } from "./vignette.js";
 
 /** #### The fragment shader of the full-screen quad
@@ -41,6 +42,13 @@ import { vignetteChunk } from "./vignette.js";
  *   single scattering and by the fade, e^(-distance / fade). A reflection
  *   is never reflected, and a reflected ray that misses or runs out of
  *   steps adds nothing.
+ * - A frame is one draw, `direct`, or several, told apart by `frameMode`
+ *   (src/scene/frame-passes.js): the `surface` pass keeps each pixel's hit
+ *   and normal, a term's pass shades one pixel a block and writes out that
+ *   term, and the `composite` shades every pixel from the surface and the
+ *   terms. One program does all of them, with main()'s loop keeping one
+ *   call site each for the march, the normal and the shading, which is
+ *   what keeps it compiling on phones: ADR 004.
  */
 export const raymarchFragmentShader = /* glsl */ `
   #include <common>
@@ -471,6 +479,8 @@ export const raymarchFragmentShader = /* glsl */ `
     return normalize((cameraWorldMatrix * vec4(directionView, 0.0)).xyz);
   }
 
+  ${frameTermsChunk}
+
   // The plate's unit normal at p, bent by its texture's bumps: Blinn's
   // bump mapping, https://dl.acm.org/doi/10.1145/965139.507101, from the
   // height's forward differences along each axis, so three more reads,
@@ -563,12 +573,20 @@ export const raymarchFragmentShader = /* glsl */ `
   // the world, and the indirect specular's single scattering, the weight
   // Three.js gives any radiance reflected towards the viewer: the sheen it
   // adds is their product.
+  //
+  // The key light's share and the cavities' occlusion, each 0.0 to 1.0,
+  // come in as NO_TERM to be computed here, or as a value to use: one read
+  // from its pass, or 1.0 to leave the term out. They go out as the value
+  // used, or still NO_TERM where the point has no such term, which is what
+  // a term's pass writes.
   ReflectedLight shadeAt(
     float materialId,
     vec3 normal,
     vec3 point,
     vec3 toViewer,
     int hidden,
+    inout float keyShare,
+    inout float cavityOcclusion,
     out vec3 environmentRadiance,
     out vec3 shadingNormal,
     out vec3 specularWeight
@@ -591,9 +609,12 @@ export const raymarchFragmentShader = /* glsl */ `
         min(holeStrength / AO_FADE_STRENGTH, 1.0)
       );
       if (holeStrength > 0.0 && layerFinishes[slot].w <= 0.5) {
+        if (cavityOcclusion < 0.0) {
+          cavityOcclusion = occlusionAt(normal, point, slot);
+        }
         occlusion = mix(
           1.0,
-          occlusionAt(normal, point, slot),
+          cavityOcclusion,
           min(holeStrength / AO_FADE_STRENGTH, 1.0)
         );
       }
@@ -692,11 +713,11 @@ export const raymarchFragmentShader = /* glsl */ `
         share = backShare * rimFilter;
         if (UNROLLED_LOOP_INDEX >= 2) share = vec3(metalness);
         if (UNROLLED_LOOP_INDEX == 0) {
-          share = vec3(
-            dot(normal, directionToLight) > 0.0
-              ? lightShareAt(directionToLight, hidden, normal, point)
-              : 0.0
-          );
+          bool isLit = dot(normal, directionToLight) > 0.0;
+          if (isLit && keyShare < 0.0) {
+            keyShare = lightShareAt(directionToLight, hidden, normal, point);
+          }
+          share = vec3(isLit ? keyShare : 0.0);
         }
         directLight.color *= share;
         if (UNROLLED_LOOP_INDEX < 2 || metalness > 0.0) {
@@ -844,23 +865,51 @@ export const raymarchFragmentShader = /* glsl */ `
       translucency * (1.0 - fresnel) * transmittance * beneathLight;
   }
 
+  // What a draw writes where its ray meets nothing: the surface's no-hit
+  // distance, a term's no-value, or the vignette behind the cake. The first
+  // two are data, so they return before the tone mapping, colour space and
+  // dithering chunks, as every data write does.
+  vec4 emptyColorAt(vec2 ndc) {
+    if (frameMode == FRAME_SURFACE) {
+      return vec4(NO_HIT_METERS, 0.0, 0.0, 0.0);
+    }
+    if (frameMode == FRAME_DIRECT || frameMode == FRAME_COMPOSITE) {
+      return vignetteBackdrop(ndc);
+    }
+    return vec4(NO_TERM);
+  }
+
   void main() {
+    // A term's pass shades one pixel of each block, the middle one, and
+    // builds its ray from that pixel, not from its own place on screen.
+    int factor = passFactor();
+    ivec2 pixel = blockPixelOf(ivec2(gl_FragCoord.xy), factor);
+    vec2 ndc = factor > 1 ? ndcOfPixel(pixel) : vNdc;
     vec3 rayOrigin = cameraPosition;
-    vec3 rayDirection = rayDirectionAt(vNdc);
+    vec3 rayDirection = rayDirectionAt(ndc);
 
     // A ray that misses the cake's bound never marches, and one that meets
-    // it marches only from its entry to just past its exit.
+    // it marches only from its entry to just past its exit. A pass that
+    // reads the surface takes its first hit, or its miss, from there, so
+    // the camera marches once a frame for each pixel.
+    bool isSurfaceRead =
+      frameMode != FRAME_DIRECT && frameMode != FRAME_SURFACE;
+    vec4 surfaceTexel = vec4(NO_HIT_METERS, 0.0, 0.0, 0.0);
+    if (isSurfaceRead) {
+      surfaceTexel = texelFetch(surfaceTexture, pixel, 0);
+    }
     vec2 spanMeters = boundSpan(rayDirection, 0.0, rayOrigin);
-    if (spanMeters.y < 0.0) {
-      gl_FragColor = vignetteBackdrop(vNdc);
+    if (isSurfaceRead ? surfaceTexel.r < 0.0 : spanMeters.y < 0.0) {
+      gl_FragColor = emptyColorAt(ndc);
       return;
     }
 
     // Two passes, so the march, the normal and the shading each have one
     // call site: a driver inlines a function at every call, and a copy of
     // each per pass makes a shader slow to compile, or one that crashes
-    // some mobile compilers. Pass 0 marches from the camera and shades the
-    // hit. Pass 1 runs only after a hit on a translucent or a glossy part.
+    // some mobile compilers. Pass 0 marches from the camera, or reads the
+    // surface, and shades the hit. Pass 1 runs only after a hit on a
+    // translucent or a glossy part.
     // Beneath a translucent part it marches the refracted ray, with the
     // part hidden, at most GLAZE_MAX_DISTANCE_PER_THICKNESS reaches, and
     // shades the part beneath; where it meets nothing, the part shades
@@ -894,19 +943,30 @@ export const raymarchFragmentShader = /* glsl */ `
     bool isReflection = false;
     float reflectionFadeMeters = 0.0;
     float reflectionGain = 1.0;
+    // The weight of what a reflected ray hits, and the reflections pass's
+    // texel: the light its ray finds times its fade, and the fade, both 0
+    // where it finds nothing.
+    vec3 reflectionWeight = vec3(0.0);
+    vec4 reflectionTexel = vec4(0.0);
     for (int pass = min(decorationCount, 0); pass < 2; pass++) {
-      Hit hit = march(
-        origin,
-        direction,
-        startMeters,
-        endMeters,
-        hidden,
-        stepFactor,
-        maxSteps
-      );
+      bool isFromSurface = pass == 0 && isSurfaceRead;
+      Hit hit;
+      if (isFromSurface) {
+        hit = Hit(surfaceTexel.r, surfaceTexel.g, true);
+      } else {
+        hit = march(
+          origin,
+          direction,
+          startMeters,
+          endMeters,
+          hidden,
+          stepFactor,
+          maxSteps
+        );
+      }
       if (!hit.isHit) {
         if (pass == 0) {
-          gl_FragColor = vignetteBackdrop(vNdc);
+          gl_FragColor = emptyColorAt(ndc);
           return;
         }
         break;
@@ -919,6 +979,16 @@ export const raymarchFragmentShader = /* glsl */ `
       // reflection, the reflected ray's light.
       bool isFlame = hit.materialId > MATERIAL_FLAME_FIRST - 0.5;
       if (pass == 0 && isFlame) {
+        // The surface keeps a flame's distance and id, and no normal, as
+        // none is ever read; a term's pass has no term for it.
+        if (frameMode == FRAME_SURFACE) {
+          gl_FragColor = vec4(hit.distanceMeters, hit.materialId, 0.0, 0.0);
+          return;
+        }
+        if (frameMode != FRAME_DIRECT && frameMode != FRAME_COMPOSITE) {
+          gl_FragColor = vec4(NO_TERM);
+          return;
+        }
         float flameVignette = vignetteWeight(vNdc);
         gl_FragColor = vec4(
           flameRadianceAt(hit.materialId, point) *
@@ -936,17 +1006,74 @@ export const raymarchFragmentShader = /* glsl */ `
       if (isReflection && isFlame) {
         hitLight = flameRadianceAt(hit.materialId, point);
       } else {
-        vec3 normal = normalAt(point, hidden);
+        vec3 normal;
+        if (isFromSurface) {
+          normal = normalOfOctahedral(surfaceTexel.ba);
+        } else {
+          normal = normalAt(point, hidden);
+        }
+        if (frameMode == FRAME_SURFACE) {
+          gl_FragColor = vec4(
+            hit.distanceMeters,
+            hit.materialId,
+            octahedralOf(normal)
+          );
+          return;
+        }
+
+        // Each term as shadeAt() takes it: NO_TERM to compute it, or 1.0
+        // to leave it out, as an off term is, and as both are for the
+        // reflections pass's first hit, which needs neither. A sampled
+        // term covers the first hit alone, and comes in as NO_TERM, to be
+        // computed in place, where no texel is kept.
+        bool isFirstHit = pass == 0;
+        bool isUnshaded = isFirstHit && frameMode == FRAME_REFLECTIONS;
+        float keyShare = NO_TERM;
+        if (shadowsMode == TERM_OFF || isUnshaded) {
+          keyShare = 1.0;
+        } else if (shadowsMode == TERM_SAMPLED && isFirstHit) {
+          keyShare = upsampledTermAt(
+            shadowsTexture,
+            termFactors.z,
+            pixel,
+            hit.distanceMeters,
+            normal,
+            point
+          ).a;
+        }
+        float cavityOcclusion = NO_TERM;
+        if (occlusionMode == TERM_OFF || isUnshaded) {
+          cavityOcclusion = 1.0;
+        } else if (occlusionMode == TERM_SAMPLED && isFirstHit) {
+          cavityOcclusion = upsampledTermAt(
+            occlusionTexture,
+            termFactors.x,
+            pixel,
+            hit.distanceMeters,
+            normal,
+            point
+          ).a;
+        }
         ReflectedLight light = shadeAt(
           hit.materialId,
           normal,
           point,
           -direction,
           hidden,
+          keyShare,
+          cavityOcclusion,
           environmentRadiance,
           shadingNormal,
           specularWeight
         );
+        if (frameMode == FRAME_SHADOWS) {
+          gl_FragColor = vec4(keyShare);
+          return;
+        }
+        if (frameMode == FRAME_OCCLUSION) {
+          gl_FragColor = vec4(cavityOcclusion);
+          return;
+        }
         hitLight = totalOf(light);
         if (pass == 0) {
           surface = light;
@@ -961,12 +1088,11 @@ export const raymarchFragmentShader = /* glsl */ `
           // weight times that environment, and the gain only raises the
           // hit's weight, capped at 1.
           float fade = exp(-hit.distanceMeters / reflectionFadeMeters);
-          vec3 hitWeight =
-            min(surfaceSpecularWeight * reflectionGain, vec3(1.0));
           outgoingLight += fade * (
-            hitWeight * hitLight -
+            reflectionWeight * hitLight -
             surfaceSpecularWeight * surfaceEnvironmentRadiance
           );
+          reflectionTexel = vec4(fade * hitLight, fade);
         } else {
           outgoingLight = throughTranslucent(
             surface,
@@ -1017,6 +1143,9 @@ export const raymarchFragmentShader = /* glsl */ `
         partHidden = HIDE_DECORATION_FIRST + slot;
       }
       if (translucency > 0.0) {
+        // A translucent part casts no reflected ray, and its refracted
+        // ray is the composite's alone.
+        if (frameMode == FRAME_REFLECTIONS) break;
         origin = point;
         direction = refract(rayDirection, surfaceNormal, 1.0 / GLAZE_IOR);
         startMeters = 0.0;
@@ -1044,10 +1173,31 @@ export const raymarchFragmentShader = /* glsl */ `
       }
       vec3 reflected = reflect(rayDirection, shadingNormal);
       if (
+        reflectionsMode == TERM_OFF ||
         reflectionFadeMeters <= 0.0 ||
         dot(reflected, surfaceNormal) < 0.0
       ) {
         break;
+      }
+      reflectionWeight =
+        min(surfaceSpecularWeight * reflectionGain, vec3(1.0));
+      // The composite adds what the reflections pass found as the second
+      // pass adds its own hit, but with its own pixel's weights, so only
+      // the light found is shared. Where no texel is kept, it marches.
+      if (reflectionsMode == TERM_SAMPLED) {
+        vec4 found = upsampledTermAt(
+          reflectionsTexture,
+          termFactors.y,
+          pixel,
+          hit.distanceMeters,
+          surfaceNormal,
+          point
+        );
+        if (found.a >= 0.0) {
+          outgoingLight += reflectionWeight * found.rgb -
+            surfaceSpecularWeight * surfaceEnvironmentRadiance * found.a;
+          break;
+        }
       }
       origin = point + surfaceNormal * SHADOW_NORMAL_OFFSET_METERS;
       direction = reflected;
@@ -1059,6 +1209,11 @@ export const raymarchFragmentShader = /* glsl */ `
       hidden = HIDE_NONE;
       maxSteps = REFLECTION_MARCH_STEPS;
       isReflection = true;
+    }
+    if (frameMode == FRAME_REFLECTIONS) {
+      // NO_TERM where the pixel cast no reflected ray.
+      gl_FragColor = isReflection ? reflectionTexel : vec4(NO_TERM);
+      return;
     }
     float vignette = vignetteWeight(vNdc);
     gl_FragColor = vec4(
