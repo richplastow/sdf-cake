@@ -30,6 +30,8 @@ const TOOLTIP_LONG_CLICK_MILLISECONDS = 1500;
  *   blur, the end of a press, a resize and Escape, and stays hidden
  *   while the controls are hidden, except for a button attached with
  *   `ignoresHiddenControls`, which lies outside them.
+ * - A button may refuse the showing that keyboard focus brings, with
+ *   `showsOnFocus`; hover, long-click and long-press still show it.
  * - The element is a manual popover, shown with `showPopover()` and hidden
  *   with `hidePopover()`, so it enters the top layer and shows above a
  *   modal dialog, which a plain fixed element never does. A tooltip shown
@@ -48,13 +50,15 @@ const TOOLTIP_LONG_CLICK_MILLISECONDS = 1500;
  * @param controls The element holding the buttons, `.controls`, which
  *   hides its tooltips by its `data-hidden` attribute.
  * @returns `attach`, which takes a button, a function giving its text as
- *   lines of parts, and an optional `ignoresHiddenControls`, whether the
+ *   lines of parts, and optional `ignoresHiddenControls`, whether the
  *   button's tooltip shows while the controls are hidden (`false` by
- *   default), and returns `refresh`, to call when the text may have
- *   changed or the button was hidden, and `dismiss`, to call when a
- *   keyboard shortcut activates the button: it hides the button's showing
- *   tooltip and cancels a pending hover, as a click does; and `hide`,
- *   which hides whichever tooltip shows, at once.
+ *   default), `onShow`, called each time its tooltip shows, and
+ *   `showsOnFocus`, asked at each focus whether to show one; and returns
+ *   `refresh`, to call when the text may have changed or the button was
+ *   hidden, and `dismiss`, to call when a keyboard shortcut activates the
+ *   button: it hides the button's showing tooltip and cancels a pending
+ *   hover, as a click does; and `hide`, which hides whichever tooltip shows,
+ *   at once.
  */
 export const connectTooltip = (controls) => {
   const element = document.querySelector(".tooltip");
@@ -156,13 +160,24 @@ export const connectTooltip = (controls) => {
   });
 
   return {
-    attach: (button, textOf, { ignoresHiddenControls = false } = {}) => {
+    attach: (
+      button,
+      textOf,
+      {
+        ignoresHiddenControls = false,
+        onShow = () => {},
+        showsOnFocus = () => true,
+      } = {},
+    ) => {
       let focusTimer = null;
       let hoverTimer = null;
       let longPressTimer = null;
       let isTouchPressed = false;
       const isShowing = () => current !== null && current.button === button;
-      const showThis = () => show(button, textOf, ignoresHiddenControls);
+      const showThis = () => {
+        show(button, textOf, ignoresHiddenControls);
+        if (isShowing()) onShow();
+      };
       const hideThis = () => {
         if (isShowing()) hide();
       };
@@ -183,7 +198,7 @@ export const connectTooltip = (controls) => {
       });
       button.addEventListener("focus", () => {
         clearTimeout(focusTimer);
-        if (!button.matches(":focus-visible")) return;
+        if (!button.matches(":focus-visible") || !showsOnFocus()) return;
         focusTimer = setTimeout(showThis, TOOLTIP_FOCUS_DELAY_MILLISECONDS);
       });
       button.addEventListener("blur", () => {

@@ -310,7 +310,7 @@
     </div>
     <dialog class="help-dialog" aria-labelledby="menu-button">
       <button
-        class="cake-arrow bouncy help-dismiss"
+        class="cake-arrow bouncy modal-dismiss"
         type="button"
         aria-label="Dismiss"
         autofocus
@@ -322,7 +322,7 @@
           </svg>
         </span>
       </button>
-      <div class="help-body">
+      <div class="modal-body">
         <h2>Help</h2>
         <p data-input="keyboard">
           Use your keyboard and mouse to explore the cakes.
@@ -443,8 +443,161 @@
             </div>
           </div>
         </fieldset>
+        <button type="button" class="bouncy text-button performance-button">
+          <span class="bouncy-face">Performance</span>
+        </button>
       </div>
     </dialog>
+    <div
+      class="performance-dialog"
+      role="dialog"
+      aria-labelledby="performance-heading"
+      hidden
+    >
+      <button
+        class="cake-arrow bouncy modal-dismiss"
+        type="button"
+        aria-label="Dismiss"
+      >
+        <span class="bouncy-face">
+          <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+            <path d="M6 6l12 12" />
+            <path d="M18 6L6 18" />
+          </svg>
+        </span>
+      </button>
+      <h2 id="performance-heading">Performance</h2>
+      <div class="modal-body">
+        <fieldset class="setting">
+          <legend>Mode</legend>
+          <div class="setting-row">
+            <div class="segmented">
+              <label>
+                <input type="radio" name="quality-mode" value="auto" />
+                <span>Auto</span>
+              </label>
+              <label>
+                <input type="radio" name="quality-mode" value="manual" />
+                <span>Manual</span>
+              </label>
+            </div>
+          </div>
+        </fieldset>
+        <fieldset class="setting">
+          <legend>Shadows</legend>
+          <div class="setting-row">
+            <div class="segmented">
+              <label>
+                <input type="radio" name="shadows" value="max" />
+                <span>Max</span>
+              </label>
+              <label>
+                <input type="radio" name="shadows" value="half" />
+                <span>Half</span>
+              </label>
+              <label>
+                <input type="radio" name="shadows" value="quarter" />
+                <span>Quarter</span>
+              </label>
+              <label>
+                <input type="radio" name="shadows" value="eighth" />
+                <span>Eighth</span>
+              </label>
+              <label>
+                <input type="radio" name="shadows" value="off" />
+                <span>Off</span>
+              </label>
+            </div>
+          </div>
+        </fieldset>
+        <fieldset class="setting">
+          <legend>Occlusion</legend>
+          <div class="setting-row">
+            <div class="segmented">
+              <label>
+                <input type="radio" name="occlusion" value="max" />
+                <span>Max</span>
+              </label>
+              <label>
+                <input type="radio" name="occlusion" value="half" />
+                <span>Half</span>
+              </label>
+              <label>
+                <input type="radio" name="occlusion" value="quarter" />
+                <span>Quarter</span>
+              </label>
+              <label>
+                <input type="radio" name="occlusion" value="eighth" />
+                <span>Eighth</span>
+              </label>
+              <label>
+                <input type="radio" name="occlusion" value="off" />
+                <span>Off</span>
+              </label>
+            </div>
+          </div>
+        </fieldset>
+        <fieldset class="setting">
+          <legend>Reflections</legend>
+          <div class="setting-row">
+            <div class="segmented">
+              <label>
+                <input type="radio" name="reflections" value="max" />
+                <span>Max</span>
+              </label>
+              <label>
+                <input type="radio" name="reflections" value="half" />
+                <span>Half</span>
+              </label>
+              <label>
+                <input type="radio" name="reflections" value="quarter" />
+                <span>Quarter</span>
+              </label>
+              <label>
+                <input type="radio" name="reflections" value="eighth" />
+                <span>Eighth</span>
+              </label>
+              <label>
+                <input type="radio" name="reflections" value="off" />
+                <span>Off</span>
+              </label>
+            </div>
+          </div>
+        </fieldset>
+        <fieldset class="setting">
+          <legend>Resolution</legend>
+          <div class="setting-row">
+            <div class="segmented">
+              <label>
+                <input type="radio" name="resolution" value="max" />
+                <span>Max</span>
+              </label>
+              <label>
+                <input type="radio" name="resolution" value="full" />
+                <span>Full</span>
+              </label>
+              <label>
+                <input type="radio" name="resolution" value="four-fifths" />
+                <span>4/5</span>
+              </label>
+              <label>
+                <input type="radio" name="resolution" value="two-thirds" />
+                <span>2/3</span>
+              </label>
+              <label>
+                <input type="radio" name="resolution" value="half" />
+                <span>Half</span>
+              </label>
+              <label>
+                <input type="radio" name="resolution" value="third" />
+                <span>Third</span>
+              </label>
+            </div>
+          </div>
+        </fieldset>
+        <p class="frame-rate"></p>
+      </div>
+    </div>
     <dialog class="tour-dialog" data-page="welcome">
       <h1>Happy International Cake&nbsp;Day!</h1>
       <h2>So let’s start with… ‘Guess&nbsp;the&nbsp;cake!’</h2>

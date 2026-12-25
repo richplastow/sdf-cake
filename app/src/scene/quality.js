@@ -4,33 +4,60 @@
  * touches no renderer and no DOM, so Node can run it.
  */
 
+// The level Auto starts each term at, where the split frame is supported.
+const AUTO_START_TERM_LEVEL = "half";
 // Each term level's factor: the side, in full-resolution pixels, of the
 // block that shares one computed pixel, 0 for a term not computed.
 const TERM_FACTORS = { eighth: 8, half: 2, max: 1, off: 0, quarter: 4 };
 
-/** The render scale's levels: `auto` adapts, the rest are pinned. */
-export const RESOLUTION_LEVELS = ["auto", "max", "full", "half", "third"];
+/** The resolution's levels, from the render scale's ceiling down. */
+export const RESOLUTION_LEVELS = [
+  "max",
+  "full",
+  "four-fifths",
+  "two-thirds",
+  "half",
+  "third",
+];
 /** A term's levels, from every pixel to not at all. */
 export const TERM_LEVELS = ["max", "half", "quarter", "eighth", "off"];
 
 /** #### Gives the quality a query string asks for
  * - A key or a value it does not know is ignored, so that lever keeps its
- *   default, as Plan 32's Decision 1 sets them: the frame as it was before
- *   any level existed.
+ *   default.
+ * - A query that names any lever with a value it knows asks for Manual, so
+ *   those levels hold, a lever it leaves out at `max`, or `full` for the
+ *   resolution.
+ * - Any other starts in Auto, `split=on` alone included, high but not at the
+ *   maximum: the resolution at `full` and the terms at `half`, or at `max`
+ *   where the split frame is not supported, as `half` would draw as `max`.
+ * @param isSplitSupported Whether the device can draw the split frame.
  * @param search The query string, as `location.search` gives it.
- * @returns The quality: `forceSplit`, from `split=on`, and the levels of
- *   `occlusion`, `reflections`, `resolution` and `shadows`.
+ * @returns The quality: `forceSplit`, from `split=on`; `mode`, `"auto"` or
+ *   `"manual"`; and the levels of `occlusion`, `reflections`, `resolution`
+ *   and `shadows`.
  */
-export const qualityOfQuery = (search) => {
+export const qualityOfQuery = (isSplitSupported, search) => {
   const params = new URLSearchParams(search);
-  const levelOf = (key, levels, fallback) =>
-    levels.includes(params.get(key)) ? params.get(key) : fallback;
+  let isLeverNamed = false;
+  const namedLevelOf = (key, levels) => {
+    if (!levels.includes(params.get(key))) return null;
+    isLeverNamed = true;
+    return params.get(key);
+  };
+  const occlusion = namedLevelOf("occlusion", TERM_LEVELS);
+  const reflections = namedLevelOf("reflections", TERM_LEVELS);
+  const resolution = namedLevelOf("resolution", RESOLUTION_LEVELS);
+  const shadows = namedLevelOf("shadows", TERM_LEVELS);
+  const termDefault =
+    !isLeverNamed && isSplitSupported ? AUTO_START_TERM_LEVEL : "max";
   return {
     forceSplit: params.get("split") === "on",
-    occlusion: levelOf("occlusion", TERM_LEVELS, "max"),
-    reflections: levelOf("reflections", TERM_LEVELS, "max"),
-    resolution: levelOf("resolution", RESOLUTION_LEVELS, "auto"),
-    shadows: levelOf("shadows", TERM_LEVELS, "max"),
+    mode: isLeverNamed ? "manual" : "auto",
+    occlusion: occlusion ?? termDefault,
+    reflections: reflections ?? termDefault,
+    resolution: resolution ?? "full",
+    shadows: shadows ?? termDefault,
   };
 };
 

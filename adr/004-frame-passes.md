@@ -50,8 +50,9 @@ formula to a texture.
 ## Consequences
 
 - A split frame needs a second program variant, with no tone mapping and a
-  linear colour space, compiled under the loading screen when the quality at
-  load is split: it may double the compile wait on a phone.
+  linear colour space, compiled under the loading screen on every load where
+  the split frame is supported, so that Auto can ask for it at any moment:
+  it may double the compile wait on a phone.
 - Up to four render targets the size of the frame or less, made on first use
   and kept.
 - Each switch of canvas and target rebuilds a small uniform list inside

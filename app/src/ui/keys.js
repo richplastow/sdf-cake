@@ -4,8 +4,11 @@
  * that calls a handler for each.
  */
 
+// The arrows, which are left to the browser while focus is inside the
+// Performance popup.
+const ARROW_SHORTCUTS = new Set(["down", "left", "right", "up"]);
 // The shortcuts that move the cake, which the paused app ignores, and which
-// are left uncancelled while the help modal is open.
+// are left uncancelled while the modal Help dialog is open.
 const PAUSED_SHORTCUTS = new Set([
   "down",
   "left",
@@ -15,38 +18,45 @@ const PAUSED_SHORTCUTS = new Set([
   "up",
 ]);
 
-/** #### Takes the window's shortcuts: arrow keys, Space, ‘p’ and four more
+/** #### Takes the window's shortcuts: arrow keys, Space, ‘p’ and five more
  * - Listens on `window` in the capture phase and cancels each press it
  *   handles, so the keys work whatever has focus, a focused range input
  *   never also steps itself, a focused button is never also pressed, and
  *   nothing else in the page sees them.
  * - What a press means is shortcutOf()'s: the plain keys, Shift + Left for
  *   the previous page on every platform, ‘t’ for the colour scheme
- *   cycle, ‘h’ or ‘?’ for help and ‘x’ to dismiss it. Any press
- *   with Alt, Ctrl or Cmd held is left alone, so the browser's own
- *   shortcuts, such as Alt-Left and Cmd-Left for back, and Ctrl-P,
- *   keep working.
+ *   cycle, ‘h’ or ‘?’ for help, ‘x’ to dismiss it and ‘q’, for
+ *   quality, to open or close the Performance popup, a shortcut the app
+ *   never tells a visitor of. Any press with Alt, Ctrl or Cmd held is left
+ *   alone, so the browser's own shortcuts, such as Alt-Left and Cmd-Left
+ *   for back, and Ctrl-P, keep working.
  * - Key repeat is allowed for the arrows: each repeat calls its handler
- *   again. A held Space, ‘p’, ‘t’, ‘h’, ‘x’ or Shift + Left is
+ *   again. A held Space, ‘p’, ‘q’, ‘t’, ‘h’, ‘x’ or Shift + Left is
  *   cancelled but calls nothing after its first press, so holding one
  *   never flickers the turntable or the play state, or cycles the
  *   scheme or walks back, again and again.
- * - While the help modal is open, the arrows, ‘p’ and Shift + Left call
- *   nothing and are not cancelled, since the app is paused, so a focused
- *   radio steps with the arrow keys as the browser means. Space, ‘t’,
- *   ‘h’ and ‘x’ are handled as ever.
+ * - While the modal Help dialog is open, the arrows, ‘p’ and Shift + Left
+ *   call nothing and are not cancelled, so they belong to the dialog, and a
+ *   focused radio steps with the arrow keys as the browser means. Space,
+ *   ‘q’, ‘t’, ‘h’ and ‘x’ are handled as ever.
+ * - The Performance popup is not modal, so every shortcut works while it is
+ *   open. Only while focus is inside it, which Tab alone brings, are the
+ *   arrows left to the browser, so a focused group of radios steps.
  * @param handlers `isModalOpen`, called with no arguments to tell whether
- *   the help modal is open; and `onDismiss`, `onDown`, `onHelp`, `onLeft`,
- *   `onPlayPause`, `onPreviousPage`, `onRight`, `onSchemeCycle`,
- *   `onSpace` and `onUp`, each called with no arguments on a press of its
- *   key.
+ *   the Help dialog is open; `isPopupFocused`, called with no arguments to
+ *   tell whether focus is inside the Performance popup; and `onDismiss`,
+ *   `onDown`, `onHelp`, `onLeft`, `onPerformanceToggle`, `onPlayPause`,
+ *   `onPreviousPage`, `onRight`, `onSchemeCycle`, `onSpace` and `onUp`, each
+ *   called with no arguments on a press of its key.
  */
 export const connectKeys = ({
   isModalOpen,
+  isPopupFocused,
   onDismiss,
   onDown,
   onHelp,
   onLeft,
+  onPerformanceToggle,
   onPlayPause,
   onPreviousPage,
   onRight,
@@ -59,6 +69,7 @@ export const connectKeys = ({
     (event) => {
       const shortcut = shortcutOf(event);
       if (isModalOpen() && PAUSED_SHORTCUTS.has(shortcut)) return;
+      if (ARROW_SHORTCUTS.has(shortcut) && isPopupFocused()) return;
       switch (shortcut) {
         case "dismiss":
           if (!event.repeat) onDismiss();
@@ -71,6 +82,9 @@ export const connectKeys = ({
           break;
         case "left":
           onLeft();
+          break;
+        case "performance":
+          if (!event.repeat) onPerformanceToggle();
           break;
         case "play-pause":
           if (!event.repeat) onPlayPause();
@@ -102,10 +116,10 @@ export const connectKeys = ({
 
 /** #### Names the shortcut a key press makes, or `null` to leave it alone
  * - Keys with no Alt, Ctrl or Cmd held: `"down"`, `"right"` and `"up"` for
- *   the arrows, `"space"` for Space, `"play-pause"` for ‘p’ or ‘P’,
- *   `"scheme-cycle"` for ‘t’ or ‘T’, `"help"` for ‘h’, ‘H’ or
- *   ‘?’, and `"dismiss"` for ‘x’ or ‘X’. Shift does not change
- *   them, as ‘?’ needs it on most layouts.
+ *   the arrows, `"space"` for Space, `"performance"` for ‘q’ or ‘Q’,
+ *   `"play-pause"` for ‘p’ or ‘P’, `"scheme-cycle"` for ‘t’ or ‘T’,
+ *   `"help"` for ‘h’, ‘H’ or ‘?’, and `"dismiss"` for ‘x’ or ‘X’. Shift does
+ *   not change them, as ‘?’ needs it on most layouts.
  * - Left, in the same way: `"previous-page"` with Shift held, on every
  *   platform, and `"left"` without it. Shift is read first, so Shift +
  *   Left never steps the slider. Chrome on macOS takes Cmd + Left for
@@ -116,9 +130,9 @@ export const connectKeys = ({
  * - Pure: reads only its argument, so Node can run it.
  * @param event A key event's `altKey`, `ctrlKey`, `key`, `metaKey` and
  *   `shiftKey`.
- * @returns `"dismiss"`, `"down"`, `"help"`, `"left"`, `"play-pause"`,
- *   `"previous-page"`, `"right"`, `"scheme-cycle"`, `"space"` or `"up"`,
- *   or `null`.
+ * @returns `"dismiss"`, `"down"`, `"help"`, `"left"`, `"performance"`,
+ *   `"play-pause"`, `"previous-page"`, `"right"`, `"scheme-cycle"`,
+ *   `"space"` or `"up"`, or `null`.
  */
 export const shortcutOf = (event) => {
   const { altKey, ctrlKey, key, metaKey, shiftKey } = event;
@@ -141,6 +155,9 @@ export const shortcutOf = (event) => {
     case "P":
     case "p":
       return "play-pause";
+    case "Q":
+    case "q":
+      return "performance";
     case "T":
     case "t":
       return "scheme-cycle";

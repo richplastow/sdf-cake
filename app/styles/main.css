@@ -8,9 +8,10 @@
  * `prefers-reduced-motion`, which swaps the buttons' bounces for plain
  * transitions and slows the spinner; `hover: hover`, which limits the hover
  * bounce to devices that hover; `hover: none` with `pointer: coarse`,
- * which says which of a prompt's two wordings to show; and a small view,
+ * which says which of a prompt's two wordings to show; a small view,
  * under 500px high or 440px wide, or tinier, under 430px high or 375px
- * wide, which scales every `rem` and `em` size.
+ * wide, which scales every `rem` and `em` size; and a wide one, where a
+ * caption takes fewer lines.
  * The cake keeps its own colours whatever the colour scheme:
  * src/cake/materials.js sets them. Where a ray misses the cake, the
  * fragment shader writes a clear pixel, so the page colour shows through
@@ -146,27 +147,71 @@
   --previous-track-hide-duration: 0.3s; /* fade out and shrink */
   --previous-track-overshoot-scale: 1.1; /* the bounce past 1 on showing */
   --previous-track-show-duration: 0.5s; /* fade in and grow */
+  /* its slot's top, below the Menu button */
+  --previous-track-top: calc(
+    max(var(--play-button-offset), env(safe-area-inset-top)) +
+      var(--cake-arrow-size) + var(--controls-gap)
+  );
   /* the Previous Track icon drawn inline in a tooltip, in a circle a little
      bigger than a key cap, holding an icon a little smaller than it */
   --inline-button-border-width: 1px;
   --inline-button-icon-size: 1em;
   --inline-button-margin-inline: 0.15em;
   --inline-button-size: 1.75em;
-  /* the Help and Settings modal, opened by the Menu button: it fades and
-     grows in with no overshoot, and fades and shrinks out, from a point
-     near the button, over a scrim that dims the page behind it and fades
-     in and out more slowly */
-  --help-close-duration: 0.2s;
+  /* the dialogs, Help and Settings and the Performance popup: each fades
+     and grows in with no overshoot, and fades and shrinks out, from a point
+     near its own top left, towards the Menu button. Help stands over a
+     scrim that dims the page behind it and fades in and out more slowly */
+  --modal-close-duration: 0.2s;
+  --modal-heading-font-size: 1.2rem;
+  --modal-open-duration: 0.4s;
+  --modal-origin: 15% 14%; /* left, top, of the panel's own box */
+  --modal-start-scale: 0.7; /* its size before it grows, of 1 */
   --help-dismiss-gap: 0.5rem; /* between the text column and the button */
-  --help-heading-font-size: 1.2rem;
   --help-list-gap: 0.375rem; /* between a list's items */
-  --help-open-duration: 0.4s;
-  --help-origin: 15% 14%; /* left, top, of the panel's own box */
   --help-scrim-close-duration: 0.4s;
   /* the page's own colour at 70% opacity, so the panel's edge shows */
   --help-scrim-color: color-mix(in srgb, var(--page-color) 70%, transparent);
   --help-scrim-open-duration: 0.8s;
-  --help-start-scale: 0.7; /* its size before it grows, of 1 */
+  /* above Help's Performance button, more than a panel's usual gap */
+  --performance-button-gap: 1.5rem;
+  /* the Performance popup leaves the cake in view, so a change is seen at
+     once: a place at the upper left, as wide as its toggles and no taller
+     than the room above the caption */
+  --performance-left: max(var(--dialog-gutter), env(safe-area-inset-left));
+  /* the caption's own height, at most: its padding, its title's line and as
+     many lines of text as the longest beat in src/tour/scripts.js takes in
+     a narrow view, measured with this font from 320px wide. A line is the
+     body's 1.5em of the root's size, which the caption's text inherits */
+  --performance-caption-lines: 4;
+  --performance-caption-height: calc(
+    2 * var(--panel-padding) + 1.4 * var(--caption-title-font-size) +
+      var(--caption-gap) + var(--performance-caption-lines) * 1.5rem
+  );
+  /* from the viewport's bottom: up to the caption's box, as `.caption`
+     places it, then the caption, and a gap above it */
+  --performance-reserve: calc(
+    var(--controls-offset) + var(--cake-arrow-size) + var(--caption-offset) +
+      var(--performance-caption-height) + var(--controls-gap)
+  );
+  /* room for the heading and about two rows */
+  --performance-min-block-size: 15.5rem;
+  /* below the Previous Track button's slot, or on a short view, as much
+     higher as leaves the least height, up to the gutter */
+  --performance-top: max(
+    var(--dialog-gutter),
+    env(safe-area-inset-top),
+    min(
+      var(--previous-track-top) + var(--cake-arrow-size) + var(--controls-gap),
+      100dvh - var(--performance-reserve) - var(--performance-min-block-size)
+    )
+  );
+  /* narrower than Help's, so five or six options fit a narrow phone */
+  --performance-segment-padding-inline: 0.625rem;
+  /* the popup's stacking order: above the canvas, the controls, the caption
+     and the tour's dialogs, and below the top layer, which Help and the
+     tooltip are in */
+  --popup-layer: 1;
   /* the modal's segmented toggles: native radios drawn as a capsule of
      options, the checked one filled */
   --segment-border-color: light-dark(#bbbbbb, #555555);
@@ -265,6 +310,15 @@ h2 {
 @media (height < 430px) or (width < 375px) {
   :root {
     font-size: var(--tiny-device-font-size);
+  }
+}
+
+/* A wide view, or a short and fairly wide one with its smaller text, runs
+   the longest caption over fewer lines, so the Performance popup may reach
+   further down. */
+@media (width >= 700px) or ((height < 430px) and (width >= 520px)) {
+  :root {
+    --performance-caption-lines: 2;
   }
 }
 
@@ -590,10 +644,7 @@ body {
  */
 .previous-track {
   position: fixed;
-  top: calc(
-    max(var(--play-button-offset), env(safe-area-inset-top)) +
-      var(--cake-arrow-size) + var(--controls-gap)
-  );
+  top: var(--previous-track-top);
   left: max(var(--controls-inset), env(safe-area-inset-left));
   transform-origin: center;
 }
@@ -822,18 +873,20 @@ body {
 }
 
 /*
- * The Help and Settings modal, src/ui/help-dialog.js: opened with
- * `showModal()`, so the page behind is inert, and centred in the viewport
- * by a fixed box with auto margins. Its backdrop is a 70%-opaque scrim
- * that veils the page behind in its own colour, so the
- * panel reads clearly; the scrim is unblurred and still shows a change of
- * theme or controls live. The panel looks as the
- * tour's dialogs do, with no blur behind it; it fits down to a viewport
- * 300px wide, and scrolls inside itself when the viewport is too short.
- * `data-state` is `showing` or `hiding` while it animates, growing from
- * and shrinking to a point near the Menu button.
+ * The dialogs behind the Menu button, src/ui/modal.js: Help and Settings,
+ * and the Performance popup. Each is placed by a fixed box. Help is a modal
+ * `<dialog>`, in the middle of the viewport by auto margins, over a
+ * 70%-opaque scrim that veils the page behind in its own colour, so the
+ * panel reads clearly. Performance is not modal: a plain element with no
+ * backdrop, at the upper left, below the Previous Track button's slot, over
+ * a page that stays live. The scrim is unblurred and still shows a change of
+ * theme or controls live. A panel looks as the tour's dialogs do, with no
+ * blur behind it; it fits down to a viewport 300px wide, and scrolls inside
+ * itself when the viewport is too short. `data-state` is `showing` or
+ * `hiding` while it animates, growing from and shrinking to a point near its
+ * own top left, towards the Menu button.
  */
-.help-dialog {
+:is(.help-dialog, .performance-dialog) {
   position: fixed;
   inset: 0;
   box-sizing: border-box;
@@ -844,7 +897,7 @@ body {
   max-inline-size: none;
   max-block-size: calc(100dvh - 2 * var(--dialog-gutter));
   margin: auto;
-  padding: 0; /* the scrolling `.help-body` pads, so its scrollbar sits at
+  padding: 0; /* the scrolling `.modal-body` pads, so its scrollbar sits at
                  the panel's edge */
   overflow: hidden;
   border: none;
@@ -852,27 +905,56 @@ body {
   background-color: var(--panel-background);
   color: var(--panel-color);
   text-align: left;
-  transform-origin: var(--help-origin);
+  transform-origin: var(--modal-origin);
 }
 
-/* Open, the panel stacks its text, which scrolls, and so lets the dismiss
+/* Performance is as wide as its widest row and as high as its content,
+   each up to the room its place leaves. */
+.performance-dialog {
+  inset: var(--performance-top) auto auto var(--performance-left);
+  margin: 0;
+  inline-size: max-content;
+  max-inline-size: calc(
+    100% - var(--performance-left) -
+      max(var(--dialog-gutter), env(safe-area-inset-right))
+  );
+  max-block-size: calc(
+    100dvh - var(--performance-top) - var(--performance-reserve)
+  );
+  z-index: var(--popup-layer);
+}
+
+/* Open, a panel stacks its text, which scrolls, and so lets the dismiss
    button, pinned to the panel's corner, stay put. */
-.help-dialog[open] {
+:is(.help-dialog[open], .performance-dialog:not([hidden])) {
   display: flex;
   flex-direction: column;
 }
 
-.help-body {
+.modal-body {
   min-block-size: 0;
   padding: var(--panel-padding);
-  /* a column at the right that no text enters, for the pinned button */
-  padding-inline-end: calc(
-    var(--panel-padding) + var(--cake-arrow-size) + var(--help-dismiss-gap)
-  );
   overflow-y: auto;
 }
 
-.help-dismiss {
+/* In Help, a column at the right that no text enters, for the pinned
+   button. */
+.help-dialog .modal-body {
+  padding-inline-end: calc(
+    var(--panel-padding) + var(--cake-arrow-size) + var(--help-dismiss-gap)
+  );
+}
+
+/* Performance keeps its heading out of the scrolling body, so no row passes
+   under the pinned button, and its rows take the panel's full width. A
+   scrollbar that takes space keeps its room whether or not it shows, so it
+   never squeezes a row or brings a sideways scroll. */
+.performance-dialog .modal-body {
+  padding-block-start: 0;
+  scrollbar-gutter: stable;
+}
+
+.modal-dismiss {
   position: absolute;
   inset-block-start: var(--panel-padding);
   inset-inline-end: var(--panel-padding);
@@ -882,7 +964,7 @@ body {
   background: var(--help-scrim-color);
 }
 
-.help-dialog[data-state="hiding"] {
+:is(.help-dialog, .performance-dialog)[data-state="hiding"] {
   pointer-events: none;
 }
 
@@ -896,30 +978,30 @@ body {
 }
 
 @media (prefers-reduced-motion: no-preference) {
-  .help-dialog[data-state="showing"] {
-    animation: help-show var(--help-open-duration) ease-out forwards;
+  :is(.help-dialog, .performance-dialog)[data-state="showing"] {
+    animation: modal-show var(--modal-open-duration) ease-out forwards;
   }
 
-  .help-dialog[data-state="hiding"] {
-    animation: help-hide var(--help-close-duration) ease-in forwards;
+  :is(.help-dialog, .performance-dialog)[data-state="hiding"] {
+    animation: modal-hide var(--modal-close-duration) ease-in forwards;
   }
 }
 
-/* Reduced motion: the modal only fades, with no change of size. */
+/* Reduced motion: a dialog only fades, with no change of size. */
 @media (prefers-reduced-motion: reduce) {
-  .help-dialog[data-state="showing"] {
-    animation: tooltip-fade-in var(--help-open-duration) ease-out forwards;
+  :is(.help-dialog, .performance-dialog)[data-state="showing"] {
+    animation: tooltip-fade-in var(--modal-open-duration) ease-out forwards;
   }
 
-  .help-dialog[data-state="hiding"] {
-    animation: tooltip-fade-out var(--help-close-duration) ease-in forwards;
+  :is(.help-dialog, .performance-dialog)[data-state="hiding"] {
+    animation: tooltip-fade-out var(--modal-close-duration) ease-in forwards;
   }
 }
 
-@keyframes help-show {
+@keyframes modal-show {
   0% {
     opacity: 0;
-    scale: var(--help-start-scale);
+    scale: var(--modal-start-scale);
   }
 
   100% {
@@ -928,7 +1010,7 @@ body {
   }
 }
 
-@keyframes help-hide {
+@keyframes modal-hide {
   0% {
     opacity: 1;
     scale: 1;
@@ -936,28 +1018,35 @@ body {
 
   100% {
     opacity: 0;
-    scale: var(--help-start-scale);
+    scale: var(--modal-start-scale);
   }
 }
 
-/* The small heading "Help" at the top left, level with the dismiss button
-   at the top right. */
-.help-body > h2:first-child {
+/* The small heading, "Help" or "Performance", at the top left, level with
+   the dismiss button at the top right. */
+.modal-body > h2:first-child,
+.performance-dialog > h2 {
   display: flex;
   align-items: center;
   min-block-size: var(--cake-arrow-size);
 }
 
-.help-dialog h2 {
+:is(.help-dialog, .performance-dialog) h2 {
   margin: 0;
-  font-size: var(--help-heading-font-size);
+  font-size: var(--modal-heading-font-size);
 }
 
-.help-body > :not(h2:first-child) {
+.performance-dialog > h2 {
+  flex: none;
+  margin-block-end: var(--panel-gap);
+  padding: var(--panel-padding) var(--panel-padding) 0;
+}
+
+.modal-body > :not(h2:first-child) {
   margin-block: 0 var(--panel-gap);
 }
 
-.help-body > :last-child {
+.modal-body > :last-child {
   margin-block-end: 0;
 }
 
@@ -967,6 +1056,14 @@ body {
 
 .help-dialog li + li {
   margin-block-start: var(--help-list-gap);
+}
+
+/* Set apart from the settings above: a block, so that its margin takes the
+   place of theirs rather than adding to it. */
+.help-dialog .modal-body > .performance-button {
+  display: grid;
+  inline-size: fit-content;
+  margin-block-start: var(--performance-button-gap);
 }
 
 /* One setting: its legend, then a toggle and, with a keyboard, the key
@@ -1026,6 +1123,20 @@ body {
     color var(--segment-transition-duration);
 }
 
+.performance-dialog .segmented span {
+  padding-inline: var(--performance-segment-padding-inline);
+}
+
+/* A disabled option is faint, since its radio is invisible and would
+   otherwise look no different. */
+.segmented input:disabled {
+  cursor: default;
+}
+
+.segmented input:disabled + span {
+  opacity: var(--disabled-opacity);
+}
+
 .segmented input:checked + span {
   background-color: var(--segment-checked-background);
   color: var(--segment-checked-color);
@@ -1034,6 +1145,11 @@ body {
 .segmented input:focus-visible + span {
   outline: var(--segment-focus-width) solid Highlight;
   outline-offset: calc(-1 * var(--segment-focus-width));
+}
+
+/* The Performance popup's frame-rate line, one line high while blank. */
+.frame-rate {
+  min-block-size: 1lh;
 }
 
 /*
@@ -1228,9 +1344,8 @@ body {
 
 /*
  * The one tooltip, src/ui/tooltip.js, shared by the circular buttons: a
- * manual popover, so it shows in the top layer, above the Help and
- * Settings modal; fixed, outside the controls, and passed through by the
- * pointer.
+ * manual popover, so it shows in the top layer, above the modal dialogs;
+ * fixed, outside the controls, and passed through by the pointer.
  * The script sets `top` or `bottom` and `left`, beside the button, and
  * `--tooltip-pointer-x`, the pointer's distance from the box's left edge;
  * `data-placement` says whether the box sits `above` the button or

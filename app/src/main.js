@@ -26,20 +26,29 @@
  * ? open a modal Help and Settings dialog, which X closes, holding the same
  * three settings, the colour scheme, the turntable and the controls, as
  * toggles, then a WebGL / WebGPU toggle that nothing reads yet; the tour is
- * paused while it is open. Each presentation cake with a script,
- * src/tour/scripts.js, captions where its sliders are, and autoplays,
- * src/tour/autoplay.js: the visitor's own arrow or slider pauses it, and the
- * Play/Pause button at the top right, or the P key, resumes it. There the
- * visitor's moves keep to autoplay's path, src/tour/path.js, one stop at a
- * time, and a blocked one prompts the key that works. The camera stays fitted
- * to the cake. That is the whole of Presentation Mode, the only mode so far.
+ * paused while it is open. Its Performance button swaps it for the
+ * Performance popup, which is not modal, so the tour carries on and every
+ * control and key still works: in Auto the app holds the highest shadows,
+ * occlusion, reflections and resolution that keep about 30 frames a second,
+ * on the pages that show a cake, src/scene/auto-quality.js, and in Manual the
+ * visitor sets each. Q, which no visitor is told of, opens and closes that
+ * popup. Each presentation cake
+ * with a script, src/tour/scripts.js, captions where its sliders are, and
+ * autoplays, src/tour/autoplay.js: the visitor's own arrow or slider pauses
+ * it, and the Play/Pause button at the top right, or the P key, resumes it.
+ * There the visitor's moves keep to autoplay's path, src/tour/path.js, one
+ * stop at a time, and a blocked one prompts the key that works. The camera
+ * stays fitted to the cake. That is the whole of Presentation Mode, the only
+ * mode so far.
  *
  * A frame is one draw of the quad to the canvas, or, when a soft term is
  * asked for at a lower resolution, several passes, some to render targets
- * (src/scene/frame-passes.js, ADR 004). The page's query string sets the
- * quality at load, src/scene/quality.js: `shadows`, `occlusion` and
- * `reflections` (`max`, `half`, `quarter`, `eighth` or `off`),
- * `resolution` (`auto`, `max`, `full`, `half` or `third`) and `split=on`.
+ * (src/scene/frame-passes.js, ADR 004). The app starts in Auto, unless the
+ * page's query string names a lever, which starts it in Manual,
+ * src/scene/quality.js: `shadows`, `occlusion` and `reflections` (`max`,
+ * `half`, `quarter`, `eighth` or `off`) and `resolution` (`max`, `full`,
+ * `four-fifths`, `two-thirds`, `half` or `third`). `split=on` asks for the
+ * split frame in either mode.
  */
 
 import {
@@ -89,6 +98,12 @@ import {
 import { CAMERA_SPRING, createSpring, stepSpring } from "./motion/spring.js";
 import { uniformVectorsOf } from "./raymarch/uniform-budget.js";
 import {
+  createAutoState,
+  qualityOfAuto,
+  settleAuto,
+  stepAuto,
+} from "./scene/auto-quality.js";
+import {
   isLightSchemeOf,
   loadColorSchemeMode,
   nextColorSchemeMode,
@@ -106,14 +121,11 @@ import { createLights, setLightsForColorScheme } from "./scene/lights.js";
 import { createRaymarchQuad } from "./scene/quad.js";
 import { qualityOfQuery } from "./scene/quality.js";
 import {
-  createRenderScaleState,
   createZoomState,
   drawnPixelRatioOf,
   renderScaleCeilingOf,
   renderScaleOf,
-  START_RENDER_SCALE,
   stepLowestRatio,
-  stepRenderScale,
 } from "./scene/render-scale.js";
 import { writeCakeUniforms } from "./sdf/cake.js";
 import {
@@ -169,6 +181,8 @@ import {
   spinWaitSecondsOf,
   stepLoading,
 } from "./ui/loading-timing.js";
+import { dismissModalByKey } from "./ui/modal.js";
+import { connectPerformanceDialog } from "./ui/performance-dialog.js";
 import { connectPlayButton } from "./ui/play-button.js";
 import { connectPrompt } from "./ui/prompt.js";
 import { connectSliders } from "./ui/sliders.js";
@@ -215,6 +229,9 @@ const MILLISECONDS_PER_SECOND = 1000;
 // float in the shader keeps its precision: a one-frame jump in the
 // flicker's phase once an hour.
 const FLAME_CLOCK_WRAP_SECONDS = 3600;
+// How long the frames are counted for each frame-rate figure the
+// Performance popup shows, in seconds.
+const FRAME_RATE_WINDOW_SECONDS = 0.5;
 // How much larger than the sphere round the cake the camera fits,
 // unitless, so the cake never touches the view's edge.
 const FIT_MARGIN = 1.15;
@@ -249,8 +266,8 @@ const PAN_LIMIT_RATIO = 1;
 // screens: the shader runs once per pixel of each pass, so a device pixel
 // ratio of 3 costs over twice the work of 2, for detail the eye barely
 // sees. At 2, the Black Forest took 24.0 ms a frame on the M4, against
-// 16.7 ms at 1: the adaptive render scale climbs towards the ceiling only
-// while frames stay fast.
+// 16.7 ms at 1: Auto raises the resolution from `full` to `max`, the
+// ceiling, only while frames keep about 30 a second.
 const MAX_PIXEL_RATIO = 2;
 
 // The tilt stops where the view looks straight down or straight up the
@@ -300,10 +317,14 @@ rig.add(
 const quad = createRaymarchQuad(camera);
 scene.add(rig, quad);
 
-// The quality the query string asks for, and the passes that draw it,
-// worked out once: nothing changes it after load.
-const quality = qualityOfQuery(location.search);
-const framePasses = framePassesOf(isSplitSupported(renderer), quality);
+// The quality: the mode and the four levers' levels, at first what the query
+// string asks for, and the passes that draw it, both replaced whenever the
+// mode or a level changes. In Auto, `autoState` holds its controller's
+// state, else `null`.
+const hasSplitFrame = isSplitSupported(renderer);
+let quality = qualityOfQuery(hasSplitFrame, location.search);
+let framePasses = framePassesOf(hasSplitFrame, quality);
+let autoState = quality.mode === "auto" ? createAutoState(quality) : null;
 const frameTargets = createFrameTargets();
 
 // Light Mode lights the scene brighter and flatter than Dark Mode. The mode,
@@ -358,9 +379,10 @@ const cycleColorScheme = () => {
  * - Waits for the compile and link through Three.js's compileAsync(),
  *   which polls without blocking the page where the browser offers
  *   KHR_parallel_shader_compile, so the loading screen's spinner turns.
- * - Where the frame is split, compiles the variant that draws to a target
- *   too, as Three.js builds one with no tone mapping and a linear colour
- *   space, so its compile does not stall the first frame. It comes after
+ * - Where the device can draw the split frame, compiles the variant that
+ *   draws to a target too, as Three.js builds one with no tone mapping and
+ *   a linear colour space. Auto or a Manual level may ask for a split frame
+ *   at any moment, and a compile then would stall the page. It comes after
  *   the canvas's, so `renderer.info.programs[0]` is the canvas's.
  * - Logs the fragment uniform vectors the program uses beside the
  *   device's limit, and the time each compile and link took, in
@@ -397,8 +419,7 @@ const compileShader = async () => {
   let message =
     `Fragment uniforms: ${vectors} of ${limit} vectors; ` +
     `compiled and linked in ${compileMs} ms`;
-  // A split frame has more than its one direct pass.
-  if (framePasses.length > 1) {
+  if (hasSplitFrame) {
     const splitStartMs = performance.now();
     renderer.setRenderTarget(targetOf("surface", frameTargets));
     await renderer.compileAsync(scene, camera);
@@ -649,6 +670,8 @@ const showPageControls = (arrival) => {
  *   hidden, so the cake and its plate shrink away.
  * - Retargets the motion from where it is; under reduced motion the cake
  *   and the camera go straight to the new fit.
+ * - A cake reached from a page with none starts Auto settling and measuring
+ *   afresh, so nothing measured before is judged.
  * - The welcome page writes the bare path, with no `#`.
  * - Tells the arrows the page before the sliders' values, since the Previous
  *   Track button's state starts afresh on each page and the eaten step then
@@ -665,6 +688,9 @@ const goToPage = (index, timeScale = 1, arrival = "other") => {
   const oldRevealMax = revealMax;
   pageIndex = index;
   const page = PAGES[index];
+  if (!wasCake && isCakePage(page) && autoState !== null) {
+    settleAuto(autoState);
+  }
   if (isCakePage(page)) {
     cakeIndex = recipeIndexOf(page, cakeIndex);
     revealMax = revealMaxOf(RECIPES[cakeIndex]);
@@ -977,19 +1003,16 @@ const offsetView = (width, height) => {
   );
 };
 
-const renderScaleState = createRenderScaleState(START_RENDER_SCALE);
 // The reference ratio, held from the first read, then lowered by each new
 // low: the ratio at 100 % browser zoom, as far as the page can tell.
 let zoomState = null;
 
 // Reads the device pixel ratio, the only place that does, and steps the
-// zoom state with it. A new low also scales the render scale by the same
-// factor, so a zoom out keeps its share of the device's pixels.
+// zoom state with it.
 const readPixelRatio = () => {
   const ratio = window.devicePixelRatio;
   if (zoomState === null) zoomState = createZoomState(ratio);
-  const factor = stepLowestRatio(ratio, zoomState);
-  if (factor !== 1) renderScaleState.scale *= factor;
+  stepLowestRatio(ratio, zoomState);
   return ratio;
 };
 
@@ -998,40 +1021,22 @@ const readPixelRatio = () => {
 const renderScaleCeilingNow = () =>
   renderScaleCeilingOf(zoomState.lowestRatio, MAX_PIXEL_RATIO);
 
-// Holds a pinned resolution's scale, which the adaptive one never moves.
-// Call it after readPixelRatio().
-const holdPinnedScale = () => {
-  renderScaleState.scale = renderScaleOf(
-    renderScaleCeilingNow(),
-    quality.resolution,
+// The pixel ratio to draw at for the resolution's level, in pixels per CSS
+// pixel. Takes the device pixel ratio that readPixelRatio() gave.
+const pixelRatioToDraw = (ratio) =>
+  drawnPixelRatioOf(
+    zoomState.lowestRatio,
+    ratio,
+    renderScaleOf(renderScaleCeilingNow(), quality.resolution),
   );
-};
 
-const loadPixelRatio = readPixelRatio();
-if (quality.resolution === "auto") {
-  renderScaleState.scale = Math.min(
-    renderScaleState.scale,
-    renderScaleCeilingNow(),
-  );
-} else {
-  holdPinnedScale();
-}
-// The pixel ratio the renderer draws at, in pixels per CSS pixel.
-let drawnPixelRatio = drawnPixelRatioOf(
-  zoomState.lowestRatio,
-  loadPixelRatio,
-  renderScaleState.scale,
-);
+// The pixel ratio the renderer draws at, set by resize().
+let drawnPixelRatio;
 
 /** Fits the camera and the renderer to the canvas's size, in CSS pixels. */
 const resize = (width, height) => {
   offsetView(width, height);
-  const ratio = readPixelRatio();
-  drawnPixelRatio = drawnPixelRatioOf(
-    zoomState.lowestRatio,
-    ratio,
-    Math.min(renderScaleState.scale, renderScaleCeilingNow()),
-  );
+  drawnPixelRatio = pixelRatioToDraw(readPixelRatio());
   renderer.setPixelRatio(drawnPixelRatio);
   // CSS sizes the canvas, so Three.js must not set its style.
   renderer.setSize(width, height, false);
@@ -1111,6 +1116,29 @@ const sliders = connectSliders(controls, {
     if (guess !== null) noteRevealByVisitor(guess);
   },
 });
+// Checks the Performance popup's radios for the quality, and disables
+// those it leaves no choice of.
+const syncPerformanceDialog = () => {
+  performanceDialog.sync({ isSplitSupported: hasSplitFrame, quality });
+};
+// Takes a new mode or levels, works out the passes that draw them, and shows
+// them in the Performance popup. The next frame draws them.
+const setQuality = (next) => {
+  quality = next;
+  framePasses = framePassesOf(hasSplitFrame, quality);
+  syncPerformanceDialog();
+};
+// Takes a changed radio of the Performance popup. A switch to Auto starts
+// afresh from the levels Manual had set, and a switch to Manual keeps those
+// Auto had reached.
+const onQualityRadio = (name, value) => {
+  if (name === "quality-mode") {
+    autoState = value === "auto" ? createAutoState(quality) : null;
+    setQuality({ ...quality, mode: value });
+  } else {
+    setQuality({ ...quality, [name]: value });
+  }
+};
 // Checks the Help and Settings modal's radios for the app's settings.
 const syncHelpDialog = () => {
   helpDialog.sync({
@@ -1123,12 +1151,18 @@ const syncHelpDialog = () => {
 // since src/ui/keys.js cancels them before any dialog sees them.
 connectKeys({
   isModalOpen: () => helpDialog.isOpen(),
-  onDismiss: () => helpDialog.close(),
+  isPopupFocused: () => performanceDialog.hasFocus(),
+  onDismiss: dismissModalByKey,
   onDown: () => revealByVisitor(-1),
   onHelp: () => helpDialog.open(),
   onLeft: () => {
     arrows.pressPrevious();
     goLeft();
+  },
+  onPerformanceToggle: () => {
+    // A popup still closing counts as closed, so this opens it again.
+    if (performanceDialog.isOpen()) performanceDialog.close();
+    else performanceDialog.open();
   },
   onPlayPause: () => {
     playButton.pressPlayButton();
@@ -1161,12 +1195,21 @@ const helpDialog = connectHelpDialog({
   onClose: tooltip.hide,
   onControlsChange: (shown) => controlsToggle.setControlsShown(shown),
   onOpen: tooltip.hide,
+  onPerformance: () => performanceDialog.open(),
   onSchemeChange: setColorSchemeMode,
   onTurntableChange: (on) => {
     isTurntableOn = on;
   },
   tooltip,
 });
+const performanceDialog = connectPerformanceDialog({
+  isTouch: () => touchScreen.matches,
+  onChange: onQualityRadio,
+  onClose: tooltip.hide,
+  onOpen: tooltip.hide,
+  tooltip,
+});
+syncPerformanceDialog();
 const arrows = connectCakeArrows(controls, {
   isTouch: () => touchScreen.matches,
   onNext: goRight,
@@ -1286,14 +1329,38 @@ const stepCameraFit = (deltaSeconds) => {
   offsetView(camera.view.fullWidth, camera.view.fullHeight);
 };
 
+// The frames drawn since the frame rate was last worked out, and the time
+// they took, in seconds.
+let countedFrames = 0;
+let countedSeconds = 0;
+
+/** #### Counts a frame towards the frame rate the Performance popup shows
+ * - At the end of each `FRAME_RATE_WINDOW_SECONDS` it starts the count
+ *   afresh, and writes the rate while the popup is open.
+ * @param deltaSeconds The time the frame took, in seconds.
+ */
+const countFrame = (deltaSeconds) => {
+  countedFrames++;
+  countedSeconds += deltaSeconds;
+  if (countedSeconds < FRAME_RATE_WINDOW_SECONDS) return;
+  if (performanceDialog.isOpen()) {
+    performanceDialog.showFrameRate(
+      Math.round(countedFrames / countedSeconds),
+    );
+  }
+  countedFrames = 0;
+  countedSeconds = 0;
+};
+
 const timer = new Timer();
 timer.connect(document); // no jump after the tab is hidden and shown again
 const renderFrame = (timestampMs) => {
   timer.update(timestampMs);
   const deltaSeconds = timer.getDelta();
   // The Help and Settings modal pauses all that moves by itself: the colour
-  // scheme's blend, the favicon, the render scale and the loading screen
-  // keep real time, so a change made in the modal still shows behind it.
+  // scheme's blend, the favicon, Auto, the frame-rate count and the loading
+  // screen keep real time, so a change made in the modal still shows behind
+  // it. The Performance popup pauses nothing.
   const pausedDeltaSeconds = helpDialog.isOpen() ? 0 : deltaSeconds;
   const easeStep = pausedDeltaSeconds / TURNTABLE_EASE_SECONDS;
   turntableShare = isTurntableOn
@@ -1372,26 +1439,26 @@ const renderFrame = (timestampMs) => {
   stepViewReset(pausedDeltaSeconds, viewReset, view);
   stepPanSnapback(pausedDeltaSeconds);
   placeView();
-  // The render scale, unless pinned, follows the frame time once the
-  // loading screen has begun to fade, so the first draw's stall never
-  // counts. Setting the pixel ratio resizes, and so clears, the canvas, so
-  // it comes before the frame is drawn.
+  // In Auto, the levels follow the frame time once the loading screen has
+  // begun to fade, so the first draw's stall never counts, and only on a
+  // page with a cake, as a page without one costs too little to judge by.
+  // Setting the pixel ratio resizes, and so clears, the canvas, so it comes
+  // before the frame is drawn.
   const pixelRatio = readPixelRatio();
-  const renderScaleCeiling = renderScaleCeilingNow();
-  if (quality.resolution !== "auto") {
-    holdPinnedScale();
-  } else if (!isLoading) {
-    stepRenderScale(renderScaleState, renderScaleCeiling, deltaSeconds);
+  if (
+    autoState !== null &&
+    !isLoading &&
+    isCakePage(PAGES[pageIndex]) &&
+    stepAuto(renderScaleCeilingNow(), deltaSeconds, hasSplitFrame, autoState)
+  ) {
+    setQuality({ ...quality, ...qualityOfAuto(autoState) });
   }
-  const nextPixelRatio = drawnPixelRatioOf(
-    zoomState.lowestRatio,
-    pixelRatio,
-    Math.min(renderScaleState.scale, renderScaleCeiling),
-  );
+  const nextPixelRatio = pixelRatioToDraw(pixelRatio);
   if (nextPixelRatio !== drawnPixelRatio) {
     drawnPixelRatio = nextPixelRatio;
     renderer.setPixelRatio(nextPixelRatio);
   }
+  countFrame(deltaSeconds);
   drawFrame(
     camera,
     framePasses,

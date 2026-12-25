@@ -12,7 +12,7 @@ type: plan
   its term in a pass of its own, at that share of the resolution, and the
   full-resolution pass reads it back. The fourth lever pins the render
   scale. The page's query string sets all four for now;
-  [Plan 33](../todo/33-performance-modal.md) adds the modal and Auto.
+  [Plan 33](./33-performance-modal.md) adds the modal and Auto.
 - Why: on a mid-range Android phone the adaptive render scale of
   [Plan 22](./22-frame-cost.md) holds the frame rate only by
   falling to its floor, 0.35, where the canvas is badly pixellated. These
