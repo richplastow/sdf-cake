@@ -109,7 +109,7 @@ export const noteBlocked = (guess) => {
   guess.isBlocked = true;
 };
 
-/** #### Notes a Right, by key or button
+/** #### Notes a Right, by key, button or a move of the eaten slider
  * - The first hides the bite prompt for good and lifts the reveal cap.
  * @param guess The flow, mutated.
  */

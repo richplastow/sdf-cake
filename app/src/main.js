@@ -1089,11 +1089,13 @@ canvas.addEventListener("dblclick", () => startViewReset(viewReset, view));
 // The sliders' `input` events, from a key, a click or a drag, retarget
 // within the cake; neither walks to another cake. Only the visitor fires
 // them, so each pauses autoplay first, and a reveal change is noted as the
-// visitor's. On a page with a script, gatedDeltaOf() takes each event at
-// most one stop along autoplay's path. A click or drag past the reveal cap
-// or the path snaps the slider back.
+// visitor's. On a `guess` page, an eaten change counts as a Right, so it
+// lifts the reveal cap. On a page with a script, gatedDeltaOf() takes each
+// event at most one stop along autoplay's path. A click or drag past the
+// reveal cap or the path snaps the slider back.
 const sliders = connectSliders(controls, {
   onEaten: (input) => {
+    if (guess !== null) noteRight(guess);
     if (autoplay !== null) pause(autoplay);
     const step = eatenStep + gatedDeltaOf(input - eatenStep, "eaten");
     if (step === eatenStep) {
