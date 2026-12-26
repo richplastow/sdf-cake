@@ -17,6 +17,7 @@ import { brdfWgsl } from "../shading/brdf.js";
 import { outputWgsl } from "../shading/output.js";
 import { surfaceWgsl } from "../shading/surface.js";
 import { uniformsWgsl } from "../uniforms.js";
+import { glazeWgsl } from "./glaze.js";
 import { instancesWgsl } from "./instances.js";
 
 /** #### The mesh view's WGSL, with its vertex and fragment entry points
@@ -28,12 +29,15 @@ import { instancesWgsl } from "./instances.js";
  *   stack's discards what the slice has taken, and the sheet's, for a cut
  *   face, what lies outside the cake. The cut's edges are therefore where the
  *   uniforms put them in each frame, whatever the mesh's grid.
- * - `plateFragmentMain` and `stackFragmentMain` draw the colour of the pixels
- *   whose depth is left. A pixel over a pore is shaded at the pore's wall,
- *   with the field's normal and the crumb's occlusion; one of a surface with
- *   no pores keeps the mesh's point and normal. The key light's shadow is
- *   read from the shadow map, at group 1.
- * - The decorations' own entry points are in instances.js.
+ * - `plateFragmentMain`, `stackFragmentMain` and, beneath the glaze shell,
+ *   `beneathFragmentMain` draw the colour of the pixels whose depth is left.
+ *   The last reads the field with the topping hidden, as its faces were
+ *   traced. A pixel over a pore is shaded at the pore's wall, with the
+ *   field's normal and the crumb's occlusion; one of a surface with no pores
+ *   keeps the mesh's point and normal. The key light's shadow is read from
+ *   the shadow map, at group 1.
+ * - The decorations' own entry points are in instances.js, and the glaze
+ *   shell's in glaze.js.
  */
 export const meshShaderWgsl = /* wgsl */ `
 ${uniformsWgsl}
@@ -49,6 +53,7 @@ ${brdfWgsl}
 ${surfaceWgsl}
 ${outputWgsl}
 ${instancesWgsl}
+${glazeWgsl}
 
   // How far outside the cake a cut face's pixel may lie, in metres, and
   // still be drawn.
@@ -184,20 +189,37 @@ ${instancesWgsl}
   // cake's pixels beside them (macOS 26, 26 December 2026).
   @fragment
   fn plateFragmentMain(input: FaceVertexOutput) -> @location(0) vec4f {
-    return faceColorOf(input, true);
+    return faceColorOf(input, true, HIDE_DECORATIONS);
   }
 
   @fragment
   fn stackFragmentMain(input: FaceVertexOutput) -> @location(0) vec4f {
-    return faceColorOf(input, false);
+    return faceColorOf(input, false, HIDE_DECORATIONS);
   }
 
-  // The colour of a pixel of a face of the plate, or of the stack.
-  fn faceColorOf(input: FaceVertexOutput, isPlate: bool) -> vec4f {
+  // The stack's faces while the topping is a glaze shell: the march from the
+  // mesh would find the topping round it, were it not hidden.
+  @fragment
+  fn beneathFragmentMain(input: FaceVertexOutput) -> @location(0) vec4f {
+    return faceColorOf(input, false, HIDE_TOPPING_AND_DECORATIONS);
+  }
+
+  // The colour of a pixel of a face of the plate, or of the stack, with what
+  // hidden names left out of the stack's field.
+  fn faceColorOf(
+    input: FaceVertexOutput,
+    isPlate: bool,
+    hidden: i32
+  ) -> vec4f {
     let viewer = frame.cameraWorldMatrix[3].xyz; // the camera's place
     let direction = normalize(input.point - viewer);
-    let surface =
-      surfaceOf(direction, isPlate, normalize(input.normal), input.point);
+    let surface = surfaceOf(
+      direction,
+      hidden,
+      isPlate,
+      normalize(input.normal),
+      input.point
+    );
     var occlusion = 1.0; // as it is all over the smooth surface
     if (surface.isRelief) {
       occlusion = cavityOcclusionAt(
@@ -237,6 +259,7 @@ ${instancesWgsl}
   // each call written, so one call keeps the shader small.
   fn surfaceOf(
     direction: vec3f,
+    hidden: i32,
     isPlate: bool,
     meshNormal: vec3f,
     start: vec3f
@@ -256,7 +279,8 @@ ${instancesWgsl}
       ) - 1.0;
       let isCorner = stage >= 0 && stage < 4;
       let offset = select(0.0, NORMAL_EPSILON_METERS, isCorner) * corner;
-      let field = partFieldOf(isPlate, stage == 4, surface.point + offset);
+      let field =
+        partFieldOf(hidden, isPlate, stage == 4, surface.point + offset);
 
       if (stage < 0) {
         surface.materialId = field.y;
@@ -295,11 +319,16 @@ ${instancesWgsl}
   }
 
   // The field of one part of the cake, the plate or all that stands on it
-  // but the decorations, at p, as cakeFieldOf() gives the whole's: the
+  // but what hidden names, at p, as cakeFieldOf() gives the whole's: the
   // detailed field, or the smooth one.
-  fn partFieldOf(isPlate: bool, isSmooth: bool, p: vec3f) -> vec2f {
+  fn partFieldOf(
+    hidden: i32,
+    isPlate: bool,
+    isSmooth: bool,
+    p: vec3f
+  ) -> vec2f {
     if (isPlate) { return plateField(p, vec2f(length(p.xz), p.y), isSmooth); }
-    return stackFieldOf(p, HIDE_DECORATIONS, isSmooth);
+    return stackFieldOf(p, hidden, isSmooth);
   }
 
   // The share of the key light that reaches a point, for shadeAt(), from 0.0

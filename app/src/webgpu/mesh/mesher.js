@@ -4,7 +4,9 @@
  * face at a time, by casting a grid of rays at one part of the cake and
  * keeping where they land. The cost is a mesh's, paid only when the cake's
  * shape changes, not a march's, paid for every pixel of every frame. The
- * decorations are left out of every face: instances.js draws them.
+ * decorations are left out of every face: instances.js draws them. A
+ * translucent topping is left out of the stack's faces too, and traced as
+ * faces of its own, the glaze shell, which glaze.js draws.
  */
 
 import {
@@ -33,7 +35,9 @@ import {
 } from "../uniforms.js";
 import {
   FACES,
+  GLAZE_MIN_TRANSLUCENCY,
   indexBytesOf,
+  isGlazed,
   isSheet,
   triangleCountOf,
   vertexBytesOf,
@@ -57,18 +61,20 @@ const WORKGROUP_SIZE = 8; // invocations along each side of a workgroup
 // CAKE_UNIFORM_TABLE.
 const FACE_UNIFORM_TABLE = [
   ["columns", "i32"],
+  ["isGlaze", "i32"],
   ["isPlate", "i32"],
   ["made", "i32"],
   ["rows", "i32"],
   ["wedgeSide", "f32"],
 ];
 
-/** #### The mesher's WGSL, with its three compute entry points
- * - `traceMain` casts a face's rays and writes its vertices; `indexMain`
- *   joins them into triangles, a cell at a time; `placeMain` places a sheet
- *   on its plane of the eaten wedge.
- * - The first two read a copy of the cake's uniforms with nothing eaten, and
- *   the last the live ones, both as `cake`.
+/** #### The mesher's WGSL, with its four compute entry points
+ * - `traceMain` casts a face's rays and writes its vertices, and `glazeMain`
+ *   those of a face of the glaze shell, each with the topping's thickness
+ *   there; `indexMain` joins them into triangles, a cell at a time;
+ *   `placeMain` places a sheet on its plane of the eaten wedge.
+ * - The first three read a copy of the cake's uniforms with nothing eaten,
+ *   and the last the live ones, both as `cake`.
  */
 const mesherWgsl = /* wgsl */ `
 ${uniformsWgsl}
@@ -83,7 +89,9 @@ ${traceWgsl}
 ${structWgslOf("FaceUniforms", FACE_UNIFORM_TABLE)}
 
   // A vertex, in the field's space: its position, in metres, then 1.0, or
-  // 0.0 where its ray missed; and its unit normal, then a spare number.
+  // 0.0 where its ray missed; and its unit normal, then a spare number,
+  // 1.0, or, on the glaze shell, the topping's thickness there, in metres,
+  // and 0.0 where the shell is not the topping's surface.
   struct Vertex {
     position: vec4f,
     normal: vec4f,
@@ -105,6 +113,10 @@ ${structWgslOf("FaceUniforms", FACE_UNIFORM_TABLE)}
   // not be, or the top hangs a curtain over the honey between them.
   const MESHER_CLIFF_METERS = 0.015;
   const MESHER_TOP_CLIFF_METERS = 0.01;
+  // The same for a cell of the glaze shell's top that the shell's side
+  // meshes too: a steeper one hangs from the rim to a drip's shoulder, just
+  // in front of the side, and draws a dark tick over it.
+  const MESHER_GLAZE_TOP_CLIFF_METERS = 0.002;
   // The margin of the stack's bound, in metres, and the coat's bulge, as a
   // fraction of the topping's thickness, unitless, from
   // src/cake/resolve.js, which stackTopMeters() reads.
@@ -122,6 +134,10 @@ ${structWgslOf("FaceUniforms", FACE_UNIFORM_TABLE)}
   // how high the mesh may float: at 0.2 mm the cake's top hid much of the
   // flakes and sesame seeds, which stand about 0.5 mm above it.
   const MESHER_SURFACE_EPSILON_METERS = 0.00005;
+  // The translucency above which the topping is glazed, unitless, from
+  // faces.js, and the most steps of the march that measures its thickness.
+  const GLAZE_MIN_TRANSLUCENCY = ${toGlslFloat(GLAZE_MIN_TRANSLUCENCY)};
+  const GLAZE_THICKNESS_STEPS = 8;
   // The corners of a cell's two triangles, as cornersOf() numbers them.
   const CELL_INDICES = array<i32, 6>(0, 1, 2, 2, 1, 3);
   const VERTEX_SPARE = 1.0;
@@ -209,8 +225,9 @@ ${structWgslOf("FaceUniforms", FACE_UNIFORM_TABLE)}
   // march() is. A ray that ends without landing may have grazed the face's
   // outline: it takes its first nearest approach, where that is within
   // MESHER_SNAP_METERS, and moves it onto the surface along the normal, so
-  // the face reaches its outline and never stops a cell short of it.
-  fn landingOf(ray: Ray) -> Vertex {
+  // the face reaches its outline and never stops a cell short of it. It
+  // reads the stack with what hidden names left out.
+  fn landingOf(ray: Ray, hidden: i32) -> Vertex {
     let isPlate = face.isPlate == 1;
     let stepFactor = marchStepFactor();
     var isLanded = false;
@@ -221,7 +238,7 @@ ${structWgslOf("FaceUniforms", FACE_UNIFORM_TABLE)}
     for (var i = 0; i < MESHER_MAX_STEPS; i++) {
       let d = smoothFieldOf(
         ray.origin + ray.direction * alongMeters,
-        HIDE_DECORATIONS,
+        hidden,
         isPlate
       );
       if (d < MESHER_SURFACE_EPSILON_METERS) {
@@ -244,16 +261,44 @@ ${structWgslOf("FaceUniforms", FACE_UNIFORM_TABLE)}
       ray.origin + ray.direction * select(nearestMeters, alongMeters, isLanded);
     if (!isLanded) {
       for (var i = 0; i < MESHER_SNAP_STEPS; i++) {
-        position -= smoothNormalAt(position, HIDE_DECORATIONS, isPlate) *
-          smoothFieldOf(position, HIDE_DECORATIONS, isPlate);
+        position -= smoothNormalAt(position, hidden, isPlate) *
+          smoothFieldOf(position, hidden, isPlate);
       }
-      let left = abs(smoothFieldOf(position, HIDE_DECORATIONS, isPlate));
+      let left = abs(smoothFieldOf(position, hidden, isPlate));
       if (left >= MESHER_SNAP_EPSILON_METERS) { return missed; }
     }
     return Vertex(
       vec4f(position, 1.0),
-      vec4f(smoothNormalAt(position, HIDE_DECORATIONS, isPlate), VERTEX_SPARE)
+      vec4f(smoothNormalAt(position, hidden, isPlate), VERTEX_SPARE)
     );
+  }
+
+  // The topping's thickness beneath a point on its surface, in metres: how
+  // far a march along the inward normal travels, over the cake without its
+  // topping, until it lands on it. It is the coat's full depth, the cap and
+  // the pile, at most, which a march that never lands takes, and at least
+  // the epsilon, so that a point on the topping never stores 0.0.
+  fn glazeThicknessOf(point: vec3f, normal: vec3f) -> f32 {
+    let capMeters =
+      max(cake.toppingThicknessMeters + cake.toppingPileMeters, 0.0);
+    let stepFactor = marchStepFactor();
+    var alongMeters = 0.0;
+    var isLanded = false;
+    for (var i = 0; i < GLAZE_THICKNESS_STEPS; i++) {
+      let d = smoothFieldOf(
+        point - normal * alongMeters,
+        HIDE_TOPPING_AND_DECORATIONS,
+        false
+      );
+      if (d < MESHER_SURFACE_EPSILON_METERS) {
+        isLanded = true;
+        break;
+      }
+      alongMeters += stepFactor * d;
+      if (alongMeters >= capMeters) { break; }
+    }
+    let meters = select(capMeters, min(alongMeters, capMeters), isLanded);
+    return max(meters, MESHER_SURFACE_EPSILON_METERS);
   }
 
   // Where a vertex lies in the face's buffer. A traced face's last column
@@ -274,29 +319,53 @@ ${structWgslOf("FaceUniforms", FACE_UNIFORM_TABLE)}
     );
   }
 
+  // Whether the rays inward see a cell of a face made by rays down: whether,
+  // along each of its two columns, no vertex farther out stands higher than
+  // the cell's lower corner there.
+  fn isSeenFromSide(column: i32, row: i32) -> bool {
+    for (var i = column; i <= column + 1; i++) {
+      var leastHeight = vertices[vertexIndexOf(i, row)].position.y;
+      for (var outer = row + 1; outer <= face.rows; outer++) {
+        let position = vertices[vertexIndexOf(i, outer)].position;
+        if (position.w < 0.5) { continue; }
+        if (outer == row + 1) { leastHeight = min(leastHeight, position.y); }
+        if (position.y > leastHeight) { return false; }
+      }
+    }
+    return true;
+  }
+
   // Whether a cell is drawn: every cell of a sheet, and of a traced face
   // each whose four rays landed, unless, on the stack, they landed a cliff
-  // apart. The plate keeps those, so a tin's inner wall is drawn.
+  // apart. The plate keeps those, so a tin's inner wall is drawn. A cell of
+  // the glaze shell must have the topping at one corner, too, where the
+  // spare number is above 0.0: on every other traced face it is 1.0. A steep
+  // cell of its top is left to its side, where that sees it.
   fn isCellKept(column: i32, row: i32) -> bool {
     if (face.made == MADE_SHEET) { return true; }
     let corners = cornersOf(column, row);
     var leastDepth = NO_SURFACE_METERS;
     var mostDepth = -NO_SURFACE_METERS;
+    var mostSpare = 0.0;
     for (var i = 0; i < 4; i++) {
       let position = vertices[corners[i]].position;
       if (position.w < 0.5) { return false; }
+      mostSpare = max(mostSpare, vertices[corners[i]].normal.w);
       // How far along its own ray the corner landed, in metres.
       let ray = rayOf(column + (i & 1), row + (i >> 1));
       let depth = dot(position.xyz - ray.origin, ray.direction);
       leastDepth = min(leastDepth, depth);
       mostDepth = max(mostDepth, depth);
     }
-    let cliff = select(
-      MESHER_CLIFF_METERS,
-      MESHER_TOP_CLIFF_METERS,
-      face.made == MADE_RAYS_DOWN
-    );
-    return face.isPlate == 1 || mostDepth - leastDepth <= cliff;
+    let isDown = face.made == MADE_RAYS_DOWN;
+    let cliff = select(MESHER_CLIFF_METERS, MESHER_TOP_CLIFF_METERS, isDown);
+    let drop = mostDepth - leastDepth;
+    if (mostSpare <= 0.0 || (face.isPlate == 0 && drop > cliff)) {
+      return false;
+    }
+    let isSteepGlaze = isDown && face.isGlaze == 1 &&
+      drop > MESHER_GLAZE_TOP_CLIFF_METERS;
+    return !(isSteepGlaze && isSeenFromSide(column, row));
   }
 
   @compute @workgroup_size(${WORKGROUP_SIZE}, ${WORKGROUP_SIZE})
@@ -304,7 +373,35 @@ ${structWgslOf("FaceUniforms", FACE_UNIFORM_TABLE)}
     let column = i32(id.x);
     let row = i32(id.y);
     if (column >= face.columns || row > face.rows) { return; }
-    vertices[vertexIndexOf(column, row)] = landingOf(rayOf(column, row));
+    // A glazed topping is left out, to be traced as the shell. The plate
+    // takes no notice of what is hidden.
+    let hidden = select(
+      HIDE_DECORATIONS,
+      HIDE_TOPPING_AND_DECORATIONS,
+      cake.toppingTranslucency > GLAZE_MIN_TRANSLUCENCY
+    );
+    vertices[vertexIndexOf(column, row)] =
+      landingOf(rayOf(column, row), hidden);
+  }
+
+  // Traces a face of the glaze shell: the topping's surface, each vertex
+  // with the topping's thickness there as its spare number where the
+  // surface is the topping's own, and 0.0 where a layer shows.
+  @compute @workgroup_size(${WORKGROUP_SIZE}, ${WORKGROUP_SIZE})
+  fn glazeMain(@builtin(global_invocation_id) id: vec3u) {
+    let column = i32(id.x);
+    let row = i32(id.y);
+    if (column >= face.columns || row > face.rows) { return; }
+    var vertex = landingOf(rayOf(column, row), HIDE_DECORATIONS);
+    vertex.normal.w = 0.0;
+    if (vertex.position.w > 0.5) {
+      let point = vertex.position.xyz;
+      let materialId = stackFieldOf(point, HIDE_DECORATIONS, true).y;
+      if (abs(materialId - MATERIAL_TOPPING) < 0.5) {
+        vertex.normal.w = glazeThicknessOf(point, vertex.normal.xyz);
+      }
+    }
+    vertices[vertexIndexOf(column, row)] = vertex;
   }
 
   // Writes a cell's six indices, or six zeros, two triangles of no area,
@@ -357,8 +454,9 @@ ${structWgslOf("FaceUniforms", FACE_UNIFORM_TABLE)}
 /** #### Creates every face's mesh, its buffers empty
  * @param device The device, from createDevice().
  * @returns One mesh for each of `FACES`, in its order: its `face`, its
- *   `indexBuffer` and `vertexBuffer`, and `isDrawn`, which the mesher sets
- *   each frame.
+ *   `indexBuffer` and `vertexBuffer`, and `isDrawn` and `isGlazed`, which
+ *   the mesher sets each frame: whether the mesh is drawn, and whether the
+ *   topping is a glaze shell.
  */
 export const createMeshes = (device) =>
   FACES.map((face) => ({
@@ -369,6 +467,7 @@ export const createMeshes = (device) =>
       usage: GPUBufferUsage.INDEX | GPUBufferUsage.STORAGE,
     }),
     isDrawn: false,
+    isGlazed: false,
     vertexBuffer: device.createBuffer({
       label: `${face.name} vertices`,
       size: vertexBytesOf(face),
@@ -425,6 +524,7 @@ export const createMesher = async ({
   const tracePipeline = await createPipeline("traceMain");
   const indexPipeline = await createPipeline("indexMain");
   const placePipeline = await createPipeline("placeMain");
+  const glazePipeline = await createPipeline("glazeMain");
 
   const uncutBuffer = device.createBuffer({
     label: "uncut cake",
@@ -462,6 +562,7 @@ export const createMesher = async ({
   const placedFloats = new Float32Array(tracedFloats.length);
   const placedInts = new Int32Array(placedFloats.buffer);
   let hasStarted = false;
+  let wasGlazed = false; // as the faces were last traced
   const counts = { remeshCount: 0, triangleCount: 0 };
 
   const dispatch = (pass, pipeline, columns, rows) => {
@@ -474,22 +575,22 @@ export const createMesher = async ({
 
   // Encodes the placing of the sheets and, where the shape has changed, the
   // tracing of the other faces and every face's indices. A part of zero
-  // radius, which the cake lacks, is left as it was, as it is not drawn.
+  // radius, which the cake lacks, is left as it was, as it is not drawn, and
+  // so is the glaze shell while the topping is not glazed.
   const encode = (encoder, isShapeDue, values) => {
     const pass = encoder.beginComputePass();
     for (let index = 0; index < meshes.length; index++) {
-      const { face } = meshes[index];
+      const mesh = meshes[index];
+      const { face } = mesh;
       const isPlaced = isSheet(face);
       if (partRadiusOf(face, values) <= 0) continue;
+      if (face.isGlaze && !mesh.isGlazed) continue;
       if (!isShapeDue && !isPlaced) continue;
       pass.setBindGroup(0, isPlaced ? liveCake : uncutCake);
       pass.setBindGroup(1, faceBindGroups[index]);
-      dispatch(
-        pass,
-        isPlaced ? placePipeline : tracePipeline,
-        vertexColumnsOf(face),
-        face.rows + 1,
-      );
+      let pipeline = isPlaced ? placePipeline : tracePipeline;
+      if (face.isGlaze) pipeline = glazePipeline;
+      dispatch(pass, pipeline, vertexColumnsOf(face), face.rows + 1);
       if (isShapeDue) dispatch(pass, indexPipeline, face.columns, face.rows);
     }
     pass.end();
@@ -500,18 +601,24 @@ export const createMesher = async ({
     update: (encoder, floats, ints, values) => {
       counts.triangleCount = 0;
       let hasPart = false;
+      const isGlazedNow = isGlazed(values);
       for (let index = 0; index < meshes.length; index++) {
         const mesh = meshes[index];
         const isPresent = partRadiusOf(mesh.face, values) > 0;
         hasPart ||= isPresent;
+        mesh.isGlazed = isGlazedNow;
         mesh.isDrawn =
           isPresent &&
-          (!isSheet(mesh.face) || values.eatenAngleRadians.value > 0);
+          (!isSheet(mesh.face) || values.eatenAngleRadians.value > 0) &&
+          (!mesh.face.isGlaze || isGlazedNow);
         if (mesh.isDrawn) counts.triangleCount += triangleCountOf(mesh.face);
       }
 
+      // Crossing the glaze's threshold meshes again, however small the
+      // change, so no frame draws the topping twice or not at all.
       const isShapeDue =
         !hasStarted ||
+        isGlazedNow !== wasGlazed ||
         haveComponentsChanged(
           floats,
           ints,
@@ -534,6 +641,7 @@ export const createMesher = async ({
       placedFloats.set(floats);
       if (isShapeDue) {
         hasStarted = true;
+        wasGlazed = isGlazedNow;
         tracedFloats.set(floats);
         device.queue.writeBuffer(uncutBuffer, 0, tracedFloats);
         for (let index = 0; index < cutOffsets.length; index++) {
@@ -555,6 +663,7 @@ const createFaceBindGroup = (device, layout, mesh) => {
   const packed = new ArrayBuffer(faceLayout.size);
   packUniforms(new Float32Array(packed), new Int32Array(packed), faceLayout, {
     columns: { value: face.columns },
+    isGlaze: { value: face.isGlaze ? 1 : 0 },
     isPlate: { value: face.part === "plate" ? 1 : 0 },
     made: { value: MADE_IDS[face.made] },
     rows: { value: face.rows },

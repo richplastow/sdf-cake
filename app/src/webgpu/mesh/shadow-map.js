@@ -19,8 +19,8 @@ const SHADOW_MIN_RADIUS_METERS = 0.001;
  * - The map is fitted to the cake by `frame.keyShadowMatrix`, which
  *   writeKeyShadowMatrix() writes.
  * - The pass draws the meshes and decorations the colour pass does, but for
- *   the flames, and discards the same pixels, so an eaten slice casts no
- *   shadow.
+ *   the flames and the glaze shell, and discards the same pixels, so an
+ *   eaten slice casts no shadow.
  * - Compiles one pipeline at a time, as createMeshPass() in pass.js does.
  * - Rejects where a pipeline is invalid.
  * @param bindGroup The bind group of the `frame` and `cake` uniforms.
@@ -70,6 +70,7 @@ export const createShadowMap = async ({
       },
     });
   const pipelines = pipelinesOfMeshes(meshes, {
+    glaze: null, // the shell casts no shadow
     plate: await createPipeline(null),
     sheet: await createPipeline("sheetCutMain"),
     stack: await createPipeline("stackCutMain"),
@@ -147,6 +148,7 @@ export const createShadowMap = async ({
 
 /** #### Encodes the draw of every mesh that is drawn this frame
  * - Both the shadow pass and the colour pass call it. Allocates nothing.
+ * - A mesh whose pipeline is `null` is left out of the draw.
  * @param meshes The meshes, from createMeshes().
  * @param pass The GPURenderPassEncoder, its bind groups set.
  * @param pipelines Each mesh's pipeline, from pipelinesOfMeshes().
@@ -154,7 +156,7 @@ export const createShadowMap = async ({
 export const drawMeshes = (meshes, pass, pipelines) => {
   for (let index = 0; index < meshes.length; index++) {
     const { face, indexBuffer, isDrawn, vertexBuffer } = meshes[index];
-    if (!isDrawn) continue;
+    if (!isDrawn || pipelines[index] === null) continue;
     pass.setPipeline(pipelines[index]);
     pass.setVertexBuffer(0, vertexBuffer);
     pass.setIndexBuffer(indexBuffer, "uint32");
@@ -164,12 +166,14 @@ export const drawMeshes = (meshes, pass, pipelines) => {
 
 /** #### Gives each mesh the pipeline that draws its kind of face
  * @param meshes The meshes, from createMeshes().
- * @param pipelines The pipelines of the `plate`'s faces, of a cut's `sheet`
- *   and of the `stack`'s other faces.
+ * @param pipelines The pipelines of the `glaze` shell's faces, of the
+ *   `plate`'s, of a cut's `sheet` and of the `stack`'s other faces; `null`
+ *   for faces that are not to be drawn.
  * @returns A list of one pipeline a mesh, in the order of `meshes`.
  */
-export const pipelinesOfMeshes = (meshes, { plate, sheet, stack }) =>
+export const pipelinesOfMeshes = (meshes, { glaze, plate, sheet, stack }) =>
   meshes.map(({ face }) => {
+    if (face.isGlaze) return glaze;
     if (face.part === "plate") return plate;
     return isSheet(face) ? sheet : stack;
   });

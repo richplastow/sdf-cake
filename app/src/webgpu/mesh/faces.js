@@ -6,6 +6,10 @@
  * run it.
  */
 
+/** The translucency above which the topping is glazed, unitless: the spring
+ * that carries it to 0 never quite arrives. */
+export const GLAZE_MIN_TRANSLUCENCY = 0.001;
+
 /** A vertex's size, in bytes: its position and whether it is valid, then its
  * normal and a spare number, each a `vec4f`. */
 export const VERTEX_BYTES = 32;
@@ -32,6 +36,9 @@ const TRIANGLES_PER_CELL = 2;
  *   planes of the eaten wedge, whose columns are radii.
  * - `wedgeSide`, on a sheet alone, is the plane it stands on: 1 for the one
  *   half the eaten angle round from +X towards +Z, -1 for the other.
+ * - `isGlaze` marks the two faces of the glaze shell, the topping's own
+ *   surface over the cake, traced and drawn only while isGlazed() says so.
+ *   The faces of the stack are then traced with the topping hidden.
  * - The grids are first guesses, to tune by eye.
  */
 export const FACES = [
@@ -62,6 +69,22 @@ export const FACES = [
     made: "sheet",
     wedgeSide: -1,
   },
+  {
+    name: "topGlaze",
+    part: "stack",
+    columns: 384,
+    rows: 128,
+    made: "rays down",
+    isGlaze: true,
+  },
+  {
+    name: "sideGlaze",
+    part: "stack",
+    columns: 384,
+    rows: 96,
+    made: "rays inward",
+    isGlaze: true,
+  },
 ];
 
 /** #### Gives the size of a face's index buffer, in bytes
@@ -74,6 +97,15 @@ export const indexBytesOf = (face) => indexCountOf(face) * INDEX_BYTES;
  */
 export const indexCountOf = ({ columns, rows }) =>
   columns * rows * INDICES_PER_CELL;
+
+/** #### Tells whether the topping is translucent enough to be a glaze shell
+ * - Compares both numbers as f32s, so that it agrees with the mesher's WGSL.
+ * - Allocates nothing, so it is safe on the per-frame path.
+ * @param uniforms The cake's uniforms.
+ */
+export const isGlazed = (uniforms) =>
+  Math.fround(uniforms.toppingTranslucency.value) >
+  Math.fround(GLAZE_MIN_TRANSLUCENCY);
 
 /** #### Tells whether a face is a sheet, placed on a plane, not traced
  * @param face A face, from `FACES`.

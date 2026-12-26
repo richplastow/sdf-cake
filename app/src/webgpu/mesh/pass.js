@@ -7,9 +7,18 @@ import {
   pipelinesOfMeshes,
 } from "./shadow-map.js";
 
-const DEPTH_FORMAT = "depth24plus";
+// The stencil lets each sample take the glaze's colour only once.
+const DEPTH_FORMAT = "depth24plus-stencil8";
 const FAR_DEPTH = 1; // the far plane's depth in WebGPU's clip space
 const NORMAL_OFFSET_BYTES = 16; // a vertex's normal follows its position
+// Draws where the stencil is still as cleared, and then marks it.
+const ONCE_STENCIL = { compare: "equal", passOp: "increment-clamp" };
+// What is drawn is laid over what the target holds, by its alpha, with its
+// colour premultiplied by it.
+const PREMULTIPLIED_BLEND = {
+  dstFactor: "one-minus-src-alpha",
+  srcFactor: "one",
+};
 const SAMPLE_COUNT = 4; // a pixel, for antialiasing
 const TRIANGLE_VERTEX_COUNT = 3; // one triangle covers the viewport
 
@@ -20,7 +29,9 @@ const TRIANGLE_VERTEX_COUNT = 3; // one triangle covers the viewport
  *   drawn, twice: its depth, less what is cut from it, and then the colour of
  *   the pixels whose depth is left, so each is shaded once. It is
  *   antialiased, with no face culled, as a cut lets the inside of the outside
- *   show.
+ *   show. A translucent topping is then drawn last, as a shell over the cake
+ *   beneath: its depth, and then its colour, blended, once a sample: the
+ *   shell's two faces overlap, and where their depths tie both would pass.
  * - Compiles its pipelines without blocking the page, and rejects where the
  *   shader or a pipeline is invalid. It compiles one at a time, never side by
  *   side: macOS's Metal compiler has aborted in LLVM's parsing of its own
@@ -91,12 +102,17 @@ export const createMeshPass = async ({
       { buffers, entryPoint },
       { depthCompare: "less", depthWriteEnabled: true },
     );
-  const createColorPipeline = (fragmentName, entryPoint = "faceVertexMain") =>
+  const createColorPipeline = (
+    fragmentName,
+    entryPoint = "faceVertexMain",
+    target = {},
+    stencil = {},
+  ) =>
     createPipeline(
       fragmentName,
-      {},
+      target,
       { buffers, entryPoint },
-      { depthCompare: "equal", depthWriteEnabled: false },
+      { depthCompare: "equal", depthWriteEnabled: false, ...stencil },
     );
   // Makes the pipelines instances.draw() takes. A decoration's depth and its
   // colour share a vertex entry point, so that the two depths agree.
@@ -113,6 +129,7 @@ export const createMeshPass = async ({
     { depthCompare: "always", depthWriteEnabled: false },
   );
   const cutPipelines = pipelinesOfMeshes(meshes, {
+    glaze: null,
     plate: await createCutPipeline("plateCutMain"),
     sheet: await createCutPipeline("sheetCutMain"),
     stack: await createCutPipeline("stackCutMain"),
@@ -121,14 +138,42 @@ export const createMeshPass = async ({
     createCutPipeline("instanceCutMain", `${name}VertexMain`),
   );
   const stackColor = await createColorPipeline("stackFragmentMain");
+  const plateColor = await createColorPipeline("plateFragmentMain");
   const colorPipelines = pipelinesOfMeshes(meshes, {
-    plate: await createColorPipeline("plateFragmentMain"),
+    glaze: null,
+    plate: plateColor,
     sheet: stackColor,
     stack: stackColor,
   });
   const instanceColorPipelines = await createInstancePipelines((name) =>
     createColorPipeline(`${name}FragmentMain`, `${name}VertexMain`),
   );
+  // The colour while the topping is a glaze shell, which leaves the stack's
+  // faces, but not its cut faces, without their topping.
+  const underGlazeColorPipelines = pipelinesOfMeshes(meshes, {
+    glaze: null,
+    plate: plateColor,
+    sheet: stackColor,
+    stack: await createColorPipeline("beneathFragmentMain"),
+  });
+  const glazeCutPipelines = pipelinesOfMeshes(meshes, {
+    glaze: await createCutPipeline("glazeCutMain", "glazeVertexMain"),
+    plate: null,
+    sheet: null,
+    stack: null,
+  });
+  const glazeColorPipelines = pipelinesOfMeshes(meshes, {
+    glaze: await createColorPipeline(
+      "glazeFragmentMain",
+      "glazeVertexMain",
+      { blend: { alpha: PREMULTIPLIED_BLEND, color: PREMULTIPLIED_BLEND } },
+      // Both sides, as no face is culled.
+      { stencilBack: ONCE_STENCIL, stencilFront: ONCE_STENCIL },
+    ),
+    plate: null,
+    sheet: null,
+    stack: null,
+  });
 
   // Made once, with the views replaced as they change, so a draw allocates
   // none. Only the resolved picture is kept.
@@ -143,6 +188,9 @@ export const createMeshPass = async ({
     depthClearValue: FAR_DEPTH,
     depthLoadOp: "clear",
     depthStoreOp: "discard",
+    stencilClearValue: 0,
+    stencilLoadOp: "clear",
+    stencilStoreOp: "discard",
     view: null,
   };
   const passDescriptor = {
@@ -163,8 +211,18 @@ export const createMeshPass = async ({
       pass.draw(TRIANGLE_VERTEX_COUNT);
       drawMeshes(meshes, pass, cutPipelines);
       instances.draw(pass, instanceCutPipelines);
-      drawMeshes(meshes, pass, colorPipelines);
+      // The mesher sets every mesh's isGlazed alike.
+      const { isGlazed } = meshes[0];
+      drawMeshes(
+        meshes,
+        pass,
+        isGlazed ? underGlazeColorPipelines : colorPipelines,
+      );
       instances.draw(pass, instanceColorPipelines);
+      // The glaze shell, drawn last over all that lies beneath it. While the
+      // topping is not glazed, none of its meshes is drawn.
+      drawMeshes(meshes, pass, glazeCutPipelines);
+      drawMeshes(meshes, pass, glazeColorPipelines);
       pass.end();
     },
     resize: (width, height) => {
