@@ -10,7 +10,9 @@ import { roundUpTo } from "../uniforms.js";
 // The settings of each level, all first guesses, to tune by eye. A coarser
 // grid costs less to trace and to draw. A pixel reads the field up to 14
 // times in surfaceOf() in shader.js with both flags on, up to 10 with
-// `relief` alone, and once with both off.
+// `relief` alone, and once with both off, as every level needs the material:
+// that one read says how far the pixel is from a pore's wall too, so the
+// lowest level still shows its pores, at no more reads.
 const DETAIL_SETTINGS = {
   max: {
     gridScale: 1,
@@ -44,10 +46,10 @@ const GRID_STEP_CELLS = 4;
  * @param level The level, as `DETAIL_LEVELS` in src/scene/quality.js names
  *   them.
  * @returns `gridScale`, the share of its columns and rows a face keeps,
- *   unitless; `relief`, whether a pixel over a pore is moved to the pore's
- *   wall; `fieldNormals`, whether such a pixel, and any of a pitted surface,
- *   takes the field's normal in place of the mesh's; and `shadowMapSize`, in
- *   texels along each side.
+ *   unitless; `relief`, whether a pixel over a pore marches to the pore's
+ *   wall, rather than guess its depth; `fieldNormals`, whether such a pixel,
+ *   and any of a pitted surface, takes the field's normal in place of the
+ *   mesh's; and `shadowMapSize`, in texels along each side.
  */
 export const detailSettingsOf = (level) => DETAIL_SETTINGS[level];
 

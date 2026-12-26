@@ -37,9 +37,10 @@ import { instancesWgsl } from "./instances.js";
  *   traced. A pixel over a pore is shaded at the pore's wall, with the
  *   field's normal and the crumb's occlusion; one of a surface with no pores
  *   keeps the mesh's point and normal. A lower detail leaves the field's
- *   normals out, by `frame.fieldNormals`, and the lowest the pores' depth
- *   too, by `frame.relief`. The key light's shadow is read from the shadow
- *   map, at group 1.
+ *   normals out, by `frame.fieldNormals`, and the lowest guesses the pores'
+ *   depth and occlusion from its one read, by `frame.relief`, so that a
+ *   change of level never makes the pores come and go. The key light's
+ *   shadow is read from the shadow map, at group 1.
  * - The decorations' own entry points are in instances.js, and the glaze
  *   shell's in glaze.js.
  */
@@ -79,6 +80,11 @@ ${glazeWgsl}
   // its bias would leave much of a pore 1 to 2 mm deep lit.
   const RELIEF_SHADOW_START_METERS = 0.0005;
   const RELIEF_SHADOW_END_METERS = 0.002;
+  // How deep a pore is guessed to be, as a multiple of a pixel's distance
+  // from its nearest wall, unitless, where no pixel marches: about the depth
+  // of a round pore cut through its middle, seen between its centre and its
+  // rim. To tune by eye, against the look of a march.
+  const PORE_DEPTH_PER_DISTANCE = 2.0;
   // How far a point is moved towards the key light before its depth is
   // compared with the shadow map's, in metres, so that no surface shadows
   // itself: always, and, as well, times one minus the cosine to the light,
@@ -120,9 +126,10 @@ ${glazeWgsl}
   }
 
   // What a pixel of the mesh shows, found in the detailed field: how far its
-  // point lies below the smooth surface, in metres, read for a relief pixel
-  // alone; whether it is one, moved off the mesh to the surface beneath; its
-  // material; its unit normal; and its point.
+  // point lies below the smooth surface, in metres, 0 but for a relief pixel
+  // or one over a pore whose depth is guessed; whether it is a relief pixel,
+  // moved off the mesh to the surface beneath by a march; its material; its
+  // unit normal; and its point.
   struct Surface {
     depthMeters: f32,
     isRelief: bool,
@@ -231,6 +238,8 @@ ${glazeWgsl}
         surface.normal,
         surface.point
       );
+    } else if (surface.depthMeters > 0.0) {
+      occlusion = guessedOcclusionOf(surface.depthMeters);
     }
     let poreShare = 1.0 - smoothstep(
       RELIEF_SHADOW_START_METERS,
@@ -264,7 +273,9 @@ ${glazeWgsl}
   //
   // A lower detail makes fewer. With frame.fieldNormals off the normal's four
   // are left out and the mesh's normal stays; with frame.relief off no pixel
-  // is moved. With both off each pixel makes one read, for its material.
+  // marches. With both off each pixel makes one read, for its material, and
+  // that read's distance, to a pore's nearest wall, gives a guess of the
+  // pore's depth, to which the pixel is moved.
   fn surfaceOf(
     direction: vec3f,
     hidden: i32,
@@ -297,6 +308,16 @@ ${glazeWgsl}
           let isPitted = isPittedAt(field.y);
           surface.isRelief = frame.relief == 1 && field.x >=
             select(RELIEF_START_METERS, SURFACE_EPSILON_METERS, isPitted);
+          if (
+            frame.relief == 0 && isPitted && field.x >= SURFACE_EPSILON_METERS
+          ) {
+            // Counted from the threshold, so that a pore's rim fades in.
+            surface.depthMeters = min(
+              PORE_DEPTH_PER_DISTANCE * (field.x - SURFACE_EPSILON_METERS),
+              RELIEF_MAX_METERS
+            );
+            surface.point -= meshNormal * surface.depthMeters;
+          }
           if (!surface.isRelief && !(isPitted && hasFieldNormals)) { break; }
           stepFactor = marchStepFactor();
         }
@@ -325,6 +346,21 @@ ${glazeWgsl}
       }
     }
     return surface;
+  }
+
+  // The occlusion of a pore's floor, 0 fully occluded to 1 open, from its
+  // depth below the smooth surface, in metres: what occlusionAt() gives a
+  // floor whose reads along its normal all lie beyond the pore, each short
+  // of its own distance by that depth, their weights summed. It reads no
+  // field.
+  fn guessedOcclusionOf(depthMeters: f32) -> f32 {
+    let weights = 1.0 - pow(0.5, f32(AO_SAMPLES));
+    let shortfall = weights * depthMeters / AO_STEP_METERS;
+    return mix(
+      1.0,
+      clamp(1.0 - AO_STRENGTH * shortfall, 0.0, 1.0),
+      smoothstep(0.0, AO_DEPTH_FADE_METERS, depthMeters)
+    );
   }
 
   // The field of one part of the cake, the plate or all that stands on it

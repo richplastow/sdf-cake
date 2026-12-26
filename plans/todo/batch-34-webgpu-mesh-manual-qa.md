@@ -136,8 +136,10 @@ decision the night took: its undo is in the step.
       **Expect:** At Max and High, pores that look carved: dark and warm
       inside, with lit edges, and none glowing. A beautiful sponge, not
       a flat picture of one. At Medium the pores are flatter, and at Low
-      they have no depth. The cake's and the plate's outlines stay sharp
-      and round at every level.
+      they are plain dark spots, in the same places and of about the same
+      size and darkness, so the step between the two is hard to notice.
+      The cake's and the plate's outlines stay sharp and round at every
+      level.
       ([Plan 39](39-mesh-pixels.md), step 2;
       [Plan 42](42-mesh-detail.md), step 3)
 - [ ] **A4. A turn, and the camera.** **Do:** Still on `#3`, double-click
@@ -514,3 +516,9 @@ or a new device, starts here.
   still sways nothing. In `auto-quality.js`, so for both engines. That the
   phone's frames come in bursts is inferred. The other possible cause is by
   design: Auto holds still from 24 to 29 frames a second.
+- **2026-12-26T16:53:45Z** — **changed, not yet seen on the phone**: Low drew
+  no pores, so the sponge's texture came and went on the phone as Auto moved
+  between Medium and Low. Low now shades each pore from the one read of the
+  field it already made, so it reads the field no more often. A3's Expect
+  says what to see. The Lead Developer also ruled that 24 to 29 frames a
+  second is fine, so Auto's thresholds stay.
