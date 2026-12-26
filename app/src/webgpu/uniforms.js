@@ -142,6 +142,9 @@ export const NON_SHAPE_UNIFORMS = [
  *   whose depth is 0 nearest the light.
  * - `fieldNormals` and `relief` are the mesh view's detail, each 1 for on or 0
  *   for off, as detailSettingsOf() in mesh/detail.js gives them.
+ * - `flatShading`, 1 for on or 0 for off, and `shadowTapsPerSide`, 3, 2, 1 or
+ *   0, are the mesh view's costs left out for measuring, as costsOfQuery() in
+ *   src/scene/engine.js gives them.
  * - `scatterHalfCells` is how many of the scatter's cells are drawn each way
  *   from the axis, from scatterHalfCellsOf() in mesh/faces.js.
  * - `drawingBufferSize` is in pixels, and the rest as the GLSL has them.
@@ -162,8 +165,10 @@ export const FRAME_UNIFORM_TABLE = [
   ["grazingDim", "f32"],
   ["viewportAspect", "f32"],
   ["fieldNormals", "i32"],
+  ["flatShading", "i32"],
   ["relief", "i32"],
   ["scatterHalfCells", "i32"],
+  ["shadowTapsPerSide", "i32"],
 ];
 
 /** #### Says which components of a struct haveComponentsChanged() compares

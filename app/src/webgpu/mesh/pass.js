@@ -20,18 +20,21 @@ const PREMULTIPLIED_BLEND = {
   srcFactor: "one",
 };
 const SAMPLE_COUNT = 4; // a pixel, for antialiasing
+const UNSAMPLED_COUNT = 1; // a pixel, with no antialiasing
 const TRIANGLE_VERTEX_COUNT = 3; // one triangle covers the viewport
 
 /** #### Creates the mesh view's render passes
  * - The first draws the key light's shadow map, in every frame, as the light
- *   turns with the viewer.
+ *   turns with the viewer, unless `isShadowed` is false.
  * - The second draws the empty ground, then every mesh and decoration that is
  *   drawn, twice: its depth, less what is cut from it, and then the colour of
- *   the pixels whose depth is left, so each is shaded once. It is
- *   antialiased, with no face culled, as a cut lets the inside of the outside
- *   show. A translucent topping is then drawn last, as a shell over the cake
- *   beneath: its depth, and then its colour, blended, once a sample: the
- *   shell's two faces overlap, and where their depths tie both would pass.
+ *   the pixels whose depth is left, so each is shaded once. No face is
+ *   culled, as a cut lets the inside of the outside show. It is antialiased,
+ *   unless `isAntialiased` is false, when it draws one sample a pixel,
+ *   straight to the view. A translucent topping is then drawn last, as a
+ *   shell over the cake beneath: its depth, and then its colour, blended,
+ *   once a sample: the shell's two faces overlap, and where their depths tie
+ *   both would pass.
  * - Compiles its pipelines without blocking the page, and rejects where the
  *   shader or a pipeline is invalid. It compiles one at a time, never side by
  *   side: macOS's Metal compiler has aborted in LLVM's parsing of its own
@@ -42,6 +45,10 @@ const TRIANGLE_VERTEX_COUNT = 3; // one triangle covers the viewport
  * @param device The device, from createDevice().
  * @param format The texture format of the view it draws to.
  * @param instances The decorations, from createInstances().
+ * @param isAntialiased Whether the colour pass is antialiased: false only to
+ *   measure what antialiasing costs.
+ * @param isShadowed Whether the shadow map is drawn: false only where no
+ *   pixel reads it, to measure what the shadow costs.
  * @param meshes The meshes, from createMeshes().
  * @param shadowMapSize The shadow map's size, in texels along each side.
  * @returns `draw`, which takes a GPUCommandEncoder and the GPUTextureView to
@@ -56,9 +63,12 @@ export const createMeshPass = async ({
   device,
   format,
   instances,
+  isAntialiased,
+  isShadowed,
   meshes,
   shadowMapSize,
 }) => {
+  const sampleCount = isAntialiased ? SAMPLE_COUNT : UNSAMPLED_COUNT;
   const module = await createShaderModule(meshShaderWgsl, device, "mesh");
   const shadowMap = await createShadowMap({
     bindGroup,
@@ -82,7 +92,7 @@ export const createMeshPass = async ({
       },
       label: `mesh ${fragmentName}`,
       layout,
-      multisample: { count: SAMPLE_COUNT },
+      multisample: { count: sampleCount },
       vertex: { ...vertex, module },
     });
   const buffers = [
@@ -180,14 +190,22 @@ export const createMeshPass = async ({
   });
 
   // Made once, with the views replaced as they change, so a draw allocates
-  // none. Only the resolved picture is kept.
-  const colorAttachment = {
-    clearValue: { r: 0, g: 0, b: 0, a: 0 },
-    loadOp: "clear",
-    resolveTarget: null,
-    storeOp: "discard",
-    view: null,
-  };
+  // none. Only the resolved picture is kept; with no antialiasing there is
+  // nothing to resolve, and the pass draws to the view itself.
+  const colorAttachment = isAntialiased
+    ? {
+        clearValue: { r: 0, g: 0, b: 0, a: 0 },
+        loadOp: "clear",
+        resolveTarget: null,
+        storeOp: "discard",
+        view: null,
+      }
+    : {
+        clearValue: { r: 0, g: 0, b: 0, a: 0 },
+        loadOp: "clear",
+        storeOp: "store",
+        view: null,
+      };
   const depthStencilAttachment = {
     depthClearValue: FAR_DEPTH,
     depthLoadOp: "clear",
@@ -206,8 +224,9 @@ export const createMeshPass = async ({
 
   return {
     draw: (encoder, view) => {
-      shadowMap.draw(encoder);
-      colorAttachment.resolveTarget = view;
+      if (isShadowed) shadowMap.draw(encoder);
+      if (isAntialiased) colorAttachment.resolveTarget = view;
+      else colorAttachment.view = view;
       const pass = encoder.beginRenderPass(passDescriptor);
       pass.setBindGroup(0, bindGroup);
       pass.setBindGroup(1, shadowMap.mapBindGroup);
@@ -230,7 +249,7 @@ export const createMeshPass = async ({
       pass.end();
     },
     resize: (width, height) => {
-      if (colorTexture?.width === width && colorTexture.height === height) {
+      if (depthTexture?.width === width && depthTexture.height === height) {
         return;
       }
       colorTexture?.destroy();
@@ -239,13 +258,15 @@ export const createMeshPass = async ({
         device.createTexture({
           format: textureFormat,
           label,
-          sampleCount: SAMPLE_COUNT,
+          sampleCount,
           size: [width, height],
           usage: GPUTextureUsage.RENDER_ATTACHMENT,
         });
-      colorTexture = createTexture("mesh color", format);
       depthTexture = createTexture("mesh depth", DEPTH_FORMAT);
-      colorAttachment.view = colorTexture.createView();
+      if (isAntialiased) {
+        colorTexture = createTexture("mesh color", format);
+        colorAttachment.view = colorTexture.createView();
+      }
       depthStencilAttachment.view = depthTexture.createView();
     },
     resizeShadowMap: shadowMap.resize,

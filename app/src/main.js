@@ -131,7 +131,12 @@ import {
   saveColorSchemeMode,
   stepColorSchemeBlend,
 } from "./scene/color-scheme.js";
-import { engineOfQuery, engineToDrawOf, viewOfQuery } from "./scene/engine.js";
+import {
+  costsOfQuery,
+  engineOfQuery,
+  engineToDrawOf,
+  viewOfQuery,
+} from "./scene/engine.js";
 import { framePassesOf } from "./scene/frame-passes.js";
 import {
   createFrameTargets,
@@ -1255,6 +1260,7 @@ const loadWebgpuRenderer = async () => {
     const loaded = await createWebgpuRenderer({
       camera,
       canvas: webgpuCanvas,
+      costs: costsOfQuery(location.search),
       detail: quality.detail,
       lights,
       onDeviceLost: (message) => {

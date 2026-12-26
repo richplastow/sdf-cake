@@ -61,6 +61,8 @@ const GLB_GENERATOR = "sdf-cake";
  *   be made.
  * @param camera The PerspectiveCamera, a descendant of `scene`.
  * @param canvas The canvas to draw to.
+ * @param costs The costs of the mesh view to leave out, for measuring, from
+ *   costsOfQuery() in src/scene/engine.js. The march view reads none.
  * @param detail The mesh view's level of detail to start at, as
  *   `DETAIL_LEVELS` in src/scene/quality.js names them.
  * @param lights The `back`, `fill`, `key`, `plate` and `plateFill` lights,
@@ -87,6 +89,7 @@ const GLB_GENERATOR = "sdf-cake";
 export const createWebgpuRenderer = async ({
   camera,
   canvas,
+  costs,
   detail,
   lights,
   onDeviceLost,
@@ -147,6 +150,8 @@ export const createWebgpuRenderer = async ({
     layout: bindGroupLayout,
   });
   const frameValues = createFrameValues(camera, uniforms);
+  frameValues.flatShading.value = costs.isFlat ? 1 : 0;
+  frameValues.shadowTapsPerSide.value = costs.shadowTapsPerSide;
   writeDetailFlags(detailSettingsOf(detail), frameValues);
 
   // The view's pass, and the mesher, which the march view has none of. The
@@ -179,6 +184,8 @@ export const createWebgpuRenderer = async ({
       pass = await createMeshPass({
         ...passOptions,
         instances,
+        isAntialiased: costs.isAntialiased,
+        isShadowed: costs.shadowTapsPerSide > 0,
         meshes,
         shadowMapSize: detailSettingsOf(detail).shadowMapSize,
       });
@@ -258,7 +265,8 @@ export const createWebgpuRenderer = async ({
 // Gives the values of FRAME_UNIFORM_TABLE, made once. The camera's matrices
 // and the material's uniforms are held by reference, so they are read live;
 // the flat arrays, the view projection matrix and the scatter's count of
-// cells are written each frame, and the detail's two flags when it changes.
+// cells are written each frame, the detail's two flags when it changes, and
+// the two costs left out for measuring once, at the start.
 const createFrameValues = (camera, uniforms) => ({
   cameraProjectionMatrixInverse: { value: camera.projectionMatrixInverse },
   cameraWorldMatrix: { value: camera.matrixWorld },
@@ -267,6 +275,7 @@ const createFrameValues = (camera, uniforms) => ({
   directionalLightDirections: { value: new Float32Array(16) },
   drawingBufferSize: { value: new Float32Array(2) },
   fieldNormals: { value: 0 },
+  flatShading: { value: 0 },
   grazingDim: uniforms.grazingDim,
   hemisphereDirection: { value: new Float32Array(3) },
   hemisphereGroundColor: { value: new Float32Array(3) },
@@ -274,6 +283,7 @@ const createFrameValues = (camera, uniforms) => ({
   keyShadowMatrix: { value: new Float32Array(16) },
   relief: { value: 0 },
   scatterHalfCells: { value: 0 },
+  shadowTapsPerSide: { value: 0 },
   sheenTint: uniforms.sheenTint,
   viewProjectionMatrix: { value: new Matrix4() },
   viewportAspect: uniforms.viewportAspect,

@@ -1,8 +1,9 @@
 /**
  * @fileoverview
  * The rendering engines, the WebGPU engine's views, the ones a query string
- * asks for, and the engine that draws a frame. Pure: it touches no renderer
- * and no DOM, so Node can run it.
+ * asks for, the costs of the mesh view a query string leaves out, and the
+ * engine that draws a frame. Pure: it touches no renderer and no DOM, so Node
+ * can run it.
  */
 
 /** The rendering engines, as Help's radios and `data-engine` name them. */
@@ -15,6 +16,38 @@ export const DEFAULT_ENGINE = "webgpu";
 export const VIEWS = ["mesh", "march"];
 
 const DEFAULT_VIEW = "mesh";
+// The reads of the shadow map a pixel may make, as `shadow-taps` names them,
+// each with the side of its square block of reads.
+const SHADOW_TAPS_PER_SIDE = { 0: 0, 1: 1, 4: 2, 9: 3 };
+const DEFAULT_SHADOW_TAPS = 9;
+
+/** #### Gives the costs of the mesh view that a query string leaves out
+ * - They are for measuring: each leaves out one part of a frame's work, so
+ *   the frame rate with and without it says what that part costs on a
+ *   device. Only the WebGPU engine's mesh view reads them, and none is a
+ *   lever: Auto neither sets one nor starts in Manual for one, so name a
+ *   lever too, such as `detail=low`, to hold the levels still.
+ * - `samples=1` draws one sample a pixel, with no antialiasing.
+ * - `shading=flat` shades every face as one grey material, lit as ever, and
+ *   reads the cake's field for no pixel's material, pores or colour. The
+ *   decorations and the glaze shell keep their own.
+ * - `shadow-taps` is how often a pixel reads the shadow map, 9, 4, 1 or 0:
+ *   fewer give a harder edge, and 0 no shadow, and no shadow map drawn.
+ * - Any other value is ignored, which leaves that cost in.
+ * @param search The query string, as `location.search` gives it.
+ * @returns `isAntialiased` and `isFlat`, booleans, and `shadowTapsPerSide`,
+ *   the side of the square block of reads, 3, 2, 1 or 0.
+ */
+export const costsOfQuery = (search) => {
+  const params = new URLSearchParams(search);
+  return {
+    isAntialiased: params.get("samples") !== "1",
+    isFlat: params.get("shading") === "flat",
+    shadowTapsPerSide:
+      SHADOW_TAPS_PER_SIDE[params.get("shadow-taps")] ??
+      SHADOW_TAPS_PER_SIDE[DEFAULT_SHADOW_TAPS],
+  };
+};
 
 /** #### Gives the engine a query string asks for
  * - `renderer=webgl` or `renderer=webgpu` names it; any other value is

@@ -41,6 +41,10 @@ import { instancesWgsl } from "./instances.js";
  *   depth and occlusion from its one read, by `frame.relief`, so that a
  *   change of level never makes the pores come and go. The key light's
  *   shadow is read from the shadow map, at group 1.
+ * - Two costs can be left out, to measure them, as costsOfQuery() in
+ *   src/scene/engine.js sets out: `frame.flatShading` shades every face as
+ *   one grey material and reads no field, and `frame.shadowTapsPerSide`
+ *   sets how often a pixel reads the shadow map.
  * - The decorations' own entry points are in instances.js, and the glaze
  *   shell's in glaze.js.
  */
@@ -93,6 +97,9 @@ ${glazeWgsl}
   const SHADOW_SLOPE_BIAS_METERS = 0.004;
   // How far apart the reads that soften a shadow's edge lie, in texels.
   const SHADOW_FILTER_TEXELS = 1.5;
+  // The albedo, linear, of every face while frame.flatShading is on: a mid
+  // grey, so the lighting and the shadow still show.
+  const FLAT_ALBEDO = vec3f(0.5);
 
   // The key light's shadow map and its sampler, bound only for the pass that
   // draws the colour.
@@ -216,7 +223,10 @@ ${glazeWgsl}
   }
 
   // The colour of a pixel of a face of the plate, or of the stack, with what
-  // hidden names left out of the stack's field.
+  // hidden names left out of the stack's field. With frame.flatShading on it
+  // reads no field: the pixel keeps the mesh's point and normal, and is
+  // shaded as the topping's material, whose every property is a uniform, in
+  // FLAT_ALBEDO.
   fn faceColorOf(
     input: FaceVertexOutput,
     isPlate: bool,
@@ -224,13 +234,18 @@ ${glazeWgsl}
   ) -> vec4f {
     let viewer = frame.cameraWorldMatrix[3].xyz; // the camera's place
     let direction = normalize(input.point - viewer);
-    let surface = surfaceOf(
-      direction,
-      hidden,
-      isPlate,
+    let isFlat = frame.flatShading == 1;
+    var surface = Surface(
+      0.0,
+      false,
+      MATERIAL_TOPPING,
       normalize(input.normal),
       input.point
     );
+    if (!isFlat) {
+      surface =
+        surfaceOf(direction, hidden, isPlate, surface.normal, input.point);
+    }
     var occlusion = 1.0; // as it is all over the smooth surface
     if (surface.isRelief) {
       occlusion = cavityOcclusionAt(
@@ -246,14 +261,28 @@ ${glazeWgsl}
       RELIEF_SHADOW_END_METERS,
       surface.depthMeters
     );
+    // As shadeAt() finds the albedo, and a worn metal plate's wear.
+    var albedo = FLAT_ALBEDO;
+    var plateWear = vec3f(0.0);
+    if (!isFlat) {
+      if (
+        abs(surface.materialId - MATERIAL_PLATE) < 0.5 &&
+        isPlateTexture(PLATE_TEXTURE_WORN_METAL)
+      ) {
+        plateWear = plateWearAt(surface.point);
+      }
+      albedo = cakeAlbedoOf(surface.materialId, plateWear, surface.point);
+    }
     let outgoingLight = totalOf(
-      shadeAt(
+      shadeAlbedoAt(
         surface.materialId,
         surface.normal,
         surface.point,
         -direction,
         keyShareAt(surface.normal, surface.point) * poreShare,
-        occlusion
+        occlusion,
+        albedo,
+        plateWear
       )
     );
     return outputColorOf(outgoingLight, input.ndc, input.position.xy);
@@ -377,33 +406,39 @@ ${glazeWgsl}
   }
 
   // The share of the key light that reaches a point, for shadeAt(), from 0.0
-  // in full shadow to 1.0 in none, by the shadow map: the mean of a 3 by 3
-  // block of comparisons, each itself blended between four texels, so a
-  // shadow's edge is soft. It takes the unit normal the point is shaded
+  // in full shadow to 1.0 in none, by the shadow map: the mean of a square
+  // block of comparisons, frame.shadowTapsPerSide along each side, 3 unless
+  // a cost is left out for measuring, each itself blended between four
+  // texels, so a shadow's edge is soft. With none it reads nothing, and
+  // gives 1.0. It takes the unit normal the point is shaded
   // with. A face turned from the light reads nothing: shadeAt() gives it
   // none. Anything that casts into the map can call it.
   fn keyShareAt(normal: vec3f, point: vec3f) -> f32 {
     let directionToLight = frame.directionalLightDirections[0].xyz;
     let cosine = dot(normal, directionToLight);
-    if (cosine <= 0.0) { return 1.0; }
+    let side = frame.shadowTapsPerSide;
+    if (cosine <= 0.0 || side == 0) { return 1.0; }
     let bias = SHADOW_BIAS_METERS + SHADOW_SLOPE_BIAS_METERS * (1.0 - cosine);
     let clip =
       frame.keyShadowMatrix * vec4f(point + directionToLight * bias, 1.0);
     // A texture's v runs down, where clip space's y runs up.
     let uv = vec2f(0.5 + 0.5 * clip.x, 0.5 - 0.5 * clip.y);
     let spacing = SHADOW_FILTER_TEXELS / vec2f(textureDimensions(shadowMap));
+    // The block is centred on the point: its first read lies half its
+    // width back along each axis.
+    let first = -0.5 * f32(side - 1);
     var sum = 0.0;
-    for (var y = -1; y <= 1; y++) {
-      for (var x = -1; x <= 1; x++) {
+    for (var y = 0; y < side; y++) {
+      for (var x = 0; x < side; x++) {
         sum += textureSampleCompareLevel(
           shadowMap,
           shadowSampler,
-          uv + vec2f(f32(x), f32(y)) * spacing,
+          uv + (first + vec2f(f32(x), f32(y))) * spacing,
           clip.z
         );
       }
     }
-    return sum / 9.0;
+    return sum / f32(side * side);
   }
 
   // Whether a material's surface is full of pores: a layer whose holes show,
