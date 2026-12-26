@@ -2,7 +2,10 @@
  * @fileoverview
  * The decorations' field, as WGSL. It mirrors src/sdf/decorations.js, name
  * for name and in its order, and every constant here that is not imported
- * has its twin there, under the same name.
+ * has its twin there, under the same name. The mesh view needs a scattered
+ * item and a sprinkle's colour on their own, so scatterItemOf(), with
+ * scatterFlatRadius() and scatterReach(), and sprinkleColorOf() are parts of
+ * functions there.
  */
 
 import {
@@ -137,33 +140,109 @@ export const decorationsWgsl = /* wgsl */ `
     return vec2f(c * v.x - s * v.y, s * v.x + c * v.y);
   }
 
+  // The radius of the cap's flat, in metres, within which every scattered
+  // item lies.
+  fn scatterFlatRadius() -> f32 {
+    let capRadius = toppingCapRadius();
+    return capRadius - toppingCapRounding(capRadius);
+  }
+
+  // The most a scattered item reaches from its centre, in metres.
+  fn scatterReach() -> f32 {
+    let kind = i32(cake.scatterKind + 0.5);
+    return DECORATION_REACHES_METERS[kind] * cake.scatterScale *
+      (1.0 + DECORATION_VARIES[kind]);
+  }
+
+  // A scattered item: its centre, in metres; its colour's draw, 0 to 1; its
+  // scale, unitless, 0.0 where it is not drawn; and its turns, in radians.
+  struct ScatterItem {
+    center: vec3f,
+    colorDraw: f32,
+    scale: f32,
+    tiltX: f32,
+    tiltZ: f32,
+    yaw: f32,
+  }
+
+  // The item of the grid's cell at id, the cell's whole numbers along x and
+  // z. The grid's cells are scatterCellMeters square in x and z, each holding
+  // one item jittered by up to SCATTER_JITTER of a cell. It takes
+  // scatterFlatRadius() and scatterReach(), which a caller of many cells
+  // works out once. An item is drawn only where it lies wholly within the
+  // cap's flat, where toppingSurfaceHeight() is exact. Its rotation is the
+  // yaw about Y after the tilts about X and then Z, as src/cake/place.js
+  // builds a slot's. Each item draws its cue, 0 to 1, after its colour, and
+  // moves in the shower from scatterShower.x - cue * scatterShower.y, its
+  // own progress: dropping, it is not drawn before 0, then falls from the
+  // reach, eased in; sinking, it sinks the reach below its rest, eased out,
+  // shrinking to scale 0, when it is not drawn. stepItem() in
+  // src/motion/cake-motion.js moves a slot's item by the same curves. Each
+  // item stands on the wonky top, raised by layerStackTopOffsetAt() at its
+  // centre. The GLSL works all this out in scatterNearest().
+  fn scatterItemOf(flatRadius: f32, id: vec2f, reach: f32) -> ScatterItem {
+    let notDrawn = ScatterItem(vec3f(0.0), 0.0, 0.0, 0.0, 0.0, 0.0);
+    let kind = i32(cake.scatterKind + 0.5);
+    let key = vec2u(id + SCATTER_CELL_SHIFT);
+    var hash = lowbias32(key.x + lowbias32(key.y));
+    let jitter = vec2f(unitOfHash(hash), unitOfHash(nextHash(hash)));
+    let centre = (id + 0.5 + SCATTER_JITTER * (2.0 * jitter - 1.0)) *
+      cake.scatterCellMeters;
+    let radius = length(centre);
+    if (radius + reach > flatRadius) { return notDrawn; }
+
+    hash = nextHash(nextHash(hash));
+    var scale = cake.scatterScale *
+      (1.0 + DECORATION_VARIES[kind] * (2.0 * unitOfHash(hash) - 1.0));
+    hash = nextHash(hash);
+    let yaw = 2.0 * PI * unitOfHash(hash);
+    hash = nextHash(hash);
+    let tilt = DECORATION_TILTS_RADIANS[kind];
+    let tiltX = tilt * (2.0 * unitOfHash(hash) - 1.0);
+    hash = nextHash(hash);
+    let tiltZ = tilt * (2.0 * unitOfHash(hash) - 1.0);
+    hash = nextHash(hash);
+    let cue = unitOfHash(nextHash(hash));
+
+    var progress = cake.scatterShower.x - cue * cake.scatterShower.y;
+    if (cake.scatterShower.z > 0.0 && progress < 0.0) { return notDrawn; }
+    progress = clamp(progress, 0.0, 1.0);
+    var offset = 0.0;
+    if (cake.scatterShower.z > 0.0) {
+      offset = cake.scatterShower.w * (1.0 - progress * progress);
+    } else if (cake.scatterShower.z < 0.0) {
+      let left = 1.0 - progress;
+      offset = -cake.scatterShower.w * (1.0 - left * left);
+      scale *= 1.0 - progress * progress;
+      if (scale <= 0.0) { return notDrawn; }
+    }
+
+    let halfHeight = DECORATION_HALF_HEIGHTS_METERS[kind] * scale;
+    let y = toppingSurfaceHeight(radius) +
+      layerStackTopOffsetAt(centre) -
+      DECORATION_EMBEDS[kind] * 2.0 * halfHeight + halfHeight + offset;
+    return ScatterItem(
+      vec3f(centre.x, y, centre.y),
+      unitOfHash(hash),
+      scale,
+      tiltX,
+      tiltZ,
+      yaw
+    );
+  }
+
   // The nearest scattered item to p, after iq's domain repetition,
   // https://iquilezles.org/articles/sdfrepetition/: x its distance in
-  // metres, y its colour's draw, 0 to 1. The grid's cells are
-  // scatterCellMeters square in x and z, each holding one item jittered by
-  // up to SCATTER_JITTER of a cell, and the cell p lies in and its nearest
+  // metres, y its colour's draw, 0 to 1. The cell p lies in and its nearest
   // neighbours on each axis are checked: for a ray from the camera the 3 x 3
   // block of cells centred on the point's own, for a shadow ray the 2 x 2
-  // block nearest the point, four cells. An item is drawn
-  // only where it lies wholly within the cap's flat, where
-  // toppingSurfaceHeight() is exact. Its rotation is the yaw about Y after
-  // the tilts about X and then Z, as src/cake/place.js builds a slot's, so
-  // the point is turned back by the yaw, then the tilts. Each item draws
-  // its cue, 0 to 1, after its colour, and moves in the shower from
-  // scatterShower.x - cue * scatterShower.y, its own progress: dropping,
-  // it is not drawn before 0, then falls from the reach, eased in;
-  // sinking, it sinks the reach below its rest, eased out, shrinking to
-  // scale 0, when it is not drawn. stepItem() in src/motion/cake-motion.js
-  // moves a slot's item by the same curves. Each item stands on the wonky
-  // top, raised by layerStackTopOffsetAt() at its centre.
+  // block nearest the point, four cells. scatterItemOf() gives each cell's
+  // item, and the point is turned back by the item's yaw, then its tilts.
   fn scatterNearest(p: vec3f, isShadowRay: bool) -> vec2f {
     let kind = i32(cake.scatterKind + 0.5);
     let cell = cake.scatterCellMeters;
-    let capRadius = toppingCapRadius();
-    let flatRadius = capRadius - toppingCapRounding(capRadius);
-    let vary = DECORATION_VARIES[kind];
-    let greatestScale = cake.scatterScale * (1.0 + vary);
-    let reach = DECORATION_REACHES_METERS[kind] * greatestScale;
+    let flatRadius = scatterFlatRadius();
+    let reach = scatterReach();
 
     // Every item lies within the flat's radius of the axis, and every item
     // in an unchecked cell lies that bound of a cell away.
@@ -188,51 +267,16 @@ export const decorationsWgsl = /* wgsl */ `
         base + vec2f(f32(i & 1), f32(i >> 1)) * side,
         isShadowRay
       );
-      let key = vec2u(id + SCATTER_CELL_SHIFT);
-      var hash = lowbias32(key.x + lowbias32(key.y));
-      let jitter = vec2f(unitOfHash(hash), unitOfHash(nextHash(hash)));
-      let centre = (id + 0.5 + SCATTER_JITTER * (2.0 * jitter - 1.0)) * cell;
-      let radius = length(centre);
-      if (radius + reach > flatRadius) { continue; }
-
-      hash = nextHash(nextHash(hash));
-      var scale = cake.scatterScale *
-        (1.0 + vary * (2.0 * unitOfHash(hash) - 1.0));
-      hash = nextHash(hash);
-      let yaw = 2.0 * PI * unitOfHash(hash);
-      hash = nextHash(hash);
-      let tilt = DECORATION_TILTS_RADIANS[kind];
-      let tiltX = tilt * (2.0 * unitOfHash(hash) - 1.0);
-      hash = nextHash(hash);
-      let tiltZ = tilt * (2.0 * unitOfHash(hash) - 1.0);
-      hash = nextHash(hash);
-      let cue = unitOfHash(nextHash(hash));
-
-      var progress = cake.scatterShower.x - cue * cake.scatterShower.y;
-      if (cake.scatterShower.z > 0.0 && progress < 0.0) { continue; }
-      progress = clamp(progress, 0.0, 1.0);
-      var offset = 0.0;
-      if (cake.scatterShower.z > 0.0) {
-        offset = cake.scatterShower.w * (1.0 - progress * progress);
-      } else if (cake.scatterShower.z < 0.0) {
-        let left = 1.0 - progress;
-        offset = -cake.scatterShower.w * (1.0 - left * left);
-        scale *= 1.0 - progress * progress;
-        if (scale <= 0.0) { continue; }
-      }
-
-      let halfHeight = DECORATION_HALF_HEIGHTS_METERS[kind] * scale;
-      let y = toppingSurfaceHeight(radius) +
-        layerStackTopOffsetAt(centre) -
-        DECORATION_EMBEDS[kind] * 2.0 * halfHeight + halfHeight + offset;
-      var local = p - vec3f(centre.x, y, centre.y);
+      let item = scatterItemOf(flatRadius, id, reach);
+      if (item.scale <= 0.0) { continue; }
+      var local = p - item.center;
       // WGSL assigns to no swizzle, so each turn rebuilds the point.
-      let yawed = turnVector(local.xz, yaw);
+      let yawed = turnVector(local.xz, item.yaw);
       local = vec3f(yawed.x, local.y, yawed.y);
-      local = vec3f(local.x, turnVector(local.yz, -tiltX));
-      local = vec3f(turnVector(local.xy, -tiltZ), local.z);
-      let d = decorationKindDistance(kind, local / scale) * scale;
-      if (d < nearest.x) { nearest = vec2f(d, unitOfHash(hash)); }
+      local = vec3f(local.x, turnVector(local.yz, -item.tiltX));
+      local = vec3f(turnVector(local.xy, -item.tiltZ), local.z);
+      let d = decorationKindDistance(kind, local / item.scale) * item.scale;
+      if (d < nearest.x) { nearest = vec2f(d, item.colorDraw); }
     }
     nearest.x = max(nearest.x, outside);
     return nearest;
@@ -402,6 +446,13 @@ export const decorationsWgsl = /* wgsl */ `
     return nearest;
   }
 
+  // A sprinkle's colour, from its colour's draw, 0 to 1. The GLSL has it in
+  // decorationAlbedoOf().
+  fn sprinkleColorOf(colorDraw: f32) -> vec3f {
+    let index = i32(colorDraw * f32(SPRINKLE_COLOR_COUNT));
+    return SPRINKLE_COLORS[min(index, SPRINKLE_COLOR_COUNT - 1)];
+  }
+
   // A decoration's albedo, from its material id and the point hit: a
   // flame's base colour, a wick's, a slot's colour, a sprinkle's by its
   // cell's hash, or the flakes'. A flame is only shaded beneath a
@@ -414,10 +465,7 @@ export const decorationsWgsl = /* wgsl */ `
       return cake.decorationLooks[slot].rgb;
     }
     if (materialId < MATERIAL_FLAKE - 0.5) {
-      let index = i32(
-        scatterNearest(point, false).y * f32(SPRINKLE_COLOR_COUNT)
-      );
-      return SPRINKLE_COLORS[min(index, SPRINKLE_COLOR_COUNT - 1)];
+      return sprinkleColorOf(scatterNearest(point, false).y);
     }
     return cake.scatterColor;
   }

@@ -11,6 +11,8 @@ import { Matrix4 } from "three";
 import { createCakeUniforms } from "../sdf/cake.js";
 import { createDevice } from "./device.js";
 import { createMarchPass } from "./march/pass.js";
+import { scatterHalfCellsOf } from "./mesh/faces.js";
+import { createInstances, traceShapes } from "./mesh/instances.js";
 import { createMesher, createMeshes } from "./mesh/mesher.js";
 import { createMeshPass } from "./mesh/pass.js";
 import { writeKeyShadowMatrix } from "./mesh/shadow-map.js";
@@ -132,17 +134,18 @@ export const createWebgpuRenderer = async ({
     if (view === "march") {
       pass = await createMarchPass(passOptions);
     } else {
+      const instances = createInstances({ device, frameValues, uniforms });
       const meshes = createMeshes(device);
-      [mesher, pass] = await Promise.all([
-        createMesher({
-          cakeLayout,
-          cakeOffset,
-          device,
-          meshes,
-          uniformBuffer,
-        }),
-        createMeshPass({ ...passOptions, meshes }),
-      ]);
+      // In turn, not side by side, as createMeshPass() explains.
+      mesher = await createMesher({
+        cakeLayout,
+        cakeOffset,
+        device,
+        meshes,
+        uniformBuffer,
+      });
+      await traceShapes(device, instances);
+      pass = await createMeshPass({ ...passOptions, instances, meshes });
     }
   } catch (error) {
     dispose();
@@ -166,6 +169,7 @@ export const createWebgpuRenderer = async ({
         frameValues.directionalLightDirections.value, // the key's is first
         uniforms,
       );
+      frameValues.scatterHalfCells.value = scatterHalfCellsOf(uniforms);
       frameValues.drawingBufferSize.value[0] = canvas.width;
       frameValues.drawingBufferSize.value[1] = canvas.height;
       packUniforms(frameFloats, frameInts, frameLayout, frameValues);
@@ -188,7 +192,8 @@ export const createWebgpuRenderer = async ({
 
 // Gives the values of FRAME_UNIFORM_TABLE, made once. The camera's matrices
 // and the material's uniforms are held by reference, so they are read live;
-// the flat arrays and the view projection matrix are written each frame.
+// the flat arrays, the view projection matrix and the scatter's count of
+// cells are written each frame.
 const createFrameValues = (camera, uniforms) => ({
   cameraProjectionMatrixInverse: { value: camera.projectionMatrixInverse },
   cameraWorldMatrix: { value: camera.matrixWorld },
@@ -201,6 +206,7 @@ const createFrameValues = (camera, uniforms) => ({
   hemisphereGroundColor: { value: new Float32Array(3) },
   hemisphereSkyColor: { value: new Float32Array(3) },
   keyShadowMatrix: { value: new Float32Array(16) },
+  scatterHalfCells: { value: 0 },
   sheenTint: uniforms.sheenTint,
   viewProjectionMatrix: { value: new Matrix4() },
   viewportAspect: uniforms.viewportAspect,

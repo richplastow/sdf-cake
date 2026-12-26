@@ -1,8 +1,9 @@
 /**
  * @fileoverview
- * The key light's shadow map: the depth of the cake's meshes seen from the
- * light, drawn every frame, which the mesh view's pixels compare their own
- * depth with. Nothing here imports from `three`, so Node can run its maths.
+ * The key light's shadow map: the depth of the cake's meshes and decorations
+ * seen from the light, drawn every frame, which the mesh view's pixels
+ * compare their own depth with. Nothing here imports from `three`, so Node
+ * can run its maths.
  */
 
 import { indexCountOf, isSheet, VERTEX_BYTES } from "./faces.js";
@@ -17,12 +18,15 @@ const SHADOW_MIN_RADIUS_METERS = 0.001;
 /** #### Creates the key light's shadow map, and the pass that draws it
  * - The map is fitted to the cake by `frame.keyShadowMatrix`, which
  *   writeKeyShadowMatrix() writes.
- * - The pass draws the meshes the colour pass does, and discards the same
- *   pixels, so an eaten slice casts no shadow.
+ * - The pass draws the meshes and decorations the colour pass does, but for
+ *   the flames, and discards the same pixels, so an eaten slice casts no
+ *   shadow.
+ * - Compiles one pipeline at a time, as createMeshPass() in pass.js does.
  * - Rejects where a pipeline is invalid.
  * @param bindGroup The bind group of the `frame` and `cake` uniforms.
  * @param bindGroupLayout The layout `bindGroup` was made with.
  * @param device The device, from createDevice().
+ * @param instances The decorations, from createInstances().
  * @param meshes The meshes, from createMeshes().
  * @param module The mesh view's shader module, which holds the entry points.
  * @returns `draw`, which takes a GPUCommandEncoder and encodes the pass; and
@@ -34,6 +38,7 @@ export const createShadowMap = async ({
   bindGroup,
   bindGroupLayout,
   device,
+  instances,
   meshes,
   module,
 }) => {
@@ -41,7 +46,7 @@ export const createShadowMap = async ({
     bindGroupLayouts: [bindGroupLayout],
   });
   // A face whose every pixel is drawn needs no fragment stage.
-  const createPipeline = (fragmentName) =>
+  const createPipeline = (fragmentName, vertexName = "shadowVertexMain") =>
     device.createRenderPipelineAsync({
       depthStencil: {
         depthCompare: "less",
@@ -51,7 +56,7 @@ export const createShadowMap = async ({
       ...(fragmentName !== null && {
         fragment: { entryPoint: fragmentName, module, targets: [] },
       }),
-      label: `shadow ${fragmentName ?? "plate"}`,
+      label: `shadow ${vertexName} ${fragmentName ?? "alone"}`,
       layout,
       vertex: {
         buffers: [
@@ -60,16 +65,21 @@ export const createShadowMap = async ({
             attributes: [{ format: "float32x4", offset: 0, shaderLocation: 0 }],
           },
         ],
-        entryPoint: "shadowVertexMain",
+        entryPoint: vertexName,
         module,
       },
     });
-  const [plate, sheet, stack] = await Promise.all([
-    createPipeline(null),
-    createPipeline("sheetCutMain"),
-    createPipeline("stackCutMain"),
-  ]);
-  const pipelines = pipelinesOfMeshes(meshes, { plate, sheet, stack });
+  const pipelines = pipelinesOfMeshes(meshes, {
+    plate: await createPipeline(null),
+    sheet: await createPipeline("sheetCutMain"),
+    stack: await createPipeline("stackCutMain"),
+  });
+  const instancePipelines = {
+    cell: await createPipeline("instanceCutMain", "cellShadowMain"),
+    flame: null, // a flame casts no shadow
+    slot: await createPipeline("instanceCutMain", "slotShadowMain"),
+    wick: await createPipeline("instanceCutMain", "wickShadowMain"),
+  };
 
   const view = device
     .createTexture({
@@ -127,6 +137,7 @@ export const createShadowMap = async ({
       const pass = encoder.beginRenderPass(passDescriptor);
       pass.setBindGroup(0, bindGroup);
       drawMeshes(meshes, pass, pipelines);
+      instances.draw(pass, instancePipelines);
       pass.end();
     },
     mapBindGroup,

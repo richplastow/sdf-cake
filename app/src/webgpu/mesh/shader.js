@@ -17,6 +17,7 @@ import { brdfWgsl } from "../shading/brdf.js";
 import { outputWgsl } from "../shading/output.js";
 import { surfaceWgsl } from "../shading/surface.js";
 import { uniformsWgsl } from "../uniforms.js";
+import { instancesWgsl } from "./instances.js";
 
 /** #### The mesh view's WGSL, with its vertex and fragment entry points
  * - `emptyVertexMain` and `emptyFragmentMain` draw what shows where there is
@@ -32,6 +33,7 @@ import { uniformsWgsl } from "../uniforms.js";
  *   with the field's normal and the crumb's occlusion; one of a surface with
  *   no pores keeps the mesh's point and normal. The key light's shadow is
  *   read from the shadow map, at group 1.
+ * - The decorations' own entry points are in instances.js.
  */
 export const meshShaderWgsl = /* wgsl */ `
 ${uniformsWgsl}
@@ -46,6 +48,7 @@ ${traceWgsl}
 ${brdfWgsl}
 ${surfaceWgsl}
 ${outputWgsl}
+${instancesWgsl}
 
   // How far outside the cake a cut face's pixel may lie, in metres, and
   // still be drawn.
@@ -54,8 +57,8 @@ ${outputWgsl}
   // far it goes, in metres, its most reads of the field, and how far off the
   // surface a pixel must lie, in metres, to march at all. A pore's pixel
   // marches from SURFACE_EPSILON_METERS, the march view's own test of a hit,
-  // as most pores are shallow; anything else waits until it is clear of the
-  // 0.2 mm by which the mesher lets a vertex float.
+  // as most pores are shallow; anything else waits until it is well clear of
+  // the 0.05 mm by which the mesher lets a vertex float.
   const RELIEF_MAX_METERS = 0.008;
   const RELIEF_MAX_STEPS = 8;
   const RELIEF_START_METERS = 0.0003;
@@ -100,7 +103,7 @@ ${outputWgsl}
     @location(2) @interpolate(perspective, centroid) point: vec3f,
   }
 
-  // A face's vertex as the key light sees it, with its point where a cut's
+  // A vertex as the key light sees it, with its point where a cut's
   // fragment shader looks for it.
   struct ShadowVertexOutput {
     @builtin(position) position: vec4f,
@@ -146,7 +149,10 @@ ${outputWgsl}
 
   @vertex
   fn shadowVertexMain(@location(0) position: vec4f) -> ShadowVertexOutput {
-    let point = position.xyz;
+    return shadowVertexOf(position.xyz);
+  }
+
+  fn shadowVertexOf(point: vec3f) -> ShadowVertexOutput {
     return ShadowVertexOutput(frame.keyShadowMatrix * vec4f(point, 1.0), point);
   }
 
@@ -160,7 +166,7 @@ ${outputWgsl}
   ) {
     // The plate is left out, or the sheet would draw a line where it meets
     // the plate beyond the cake.
-    let outside = stackFieldOf(point, HIDE_NONE, true).x;
+    let outside = stackFieldOf(point, HIDE_DECORATIONS, true).x;
     if (outside > CUT_EDGE_EPSILON_METERS) { discard; }
   }
 
@@ -192,11 +198,6 @@ ${outputWgsl}
     let direction = normalize(input.point - viewer);
     let surface =
       surfaceOf(direction, isPlate, normalize(input.normal), input.point);
-    if (surface.materialId > MATERIAL_FLAME_FIRST - 0.5) {
-      // A flame emits its own light, and is not shaded.
-      let radiance = flameRadianceAt(surface.materialId, surface.point);
-      return outputColorOf(radiance, input.ndc, input.position.xy);
-    }
     var occlusion = 1.0; // as it is all over the smooth surface
     if (surface.isRelief) {
       occlusion = cavityOcclusionAt(
@@ -293,12 +294,12 @@ ${outputWgsl}
     return surface;
   }
 
-  // The field of one part of the cake, the plate or all that stands on it,
-  // at p, as cakeFieldOf() gives the whole's: the detailed field, or the
-  // smooth one.
+  // The field of one part of the cake, the plate or all that stands on it
+  // but the decorations, at p, as cakeFieldOf() gives the whole's: the
+  // detailed field, or the smooth one.
   fn partFieldOf(isPlate: bool, isSmooth: bool, p: vec3f) -> vec2f {
     if (isPlate) { return plateField(p, vec2f(length(p.xz), p.y), isSmooth); }
-    return stackFieldOf(p, HIDE_NONE, isSmooth);
+    return stackFieldOf(p, HIDE_DECORATIONS, isSmooth);
   }
 
   // The share of the key light that reaches a point, for shadeAt(), from 0.0

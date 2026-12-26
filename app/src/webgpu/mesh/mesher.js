@@ -3,9 +3,15 @@
  * The mesher: compute shaders that turn the cake's field into triangles, a
  * face at a time, by casting a grid of rays at one part of the cake and
  * keeping where they land. The cost is a mesh's, paid only when the cake's
- * shape changes, not a march's, paid for every pixel of every frame.
+ * shape changes, not a march's, paid for every pixel of every frame. The
+ * decorations are left out of every face: instances.js draws them.
  */
 
+import {
+  BOUND_MARGIN_METERS,
+  SKIRT_BULGE_PER_THICKNESS,
+} from "../../cake/resolve.js";
+import { toGlslFloat } from "../../sdf/decorations.js";
 import { createShaderModule } from "../device.js";
 import { traceWgsl } from "../march/trace.js";
 import { cakeWgsl } from "../sdf/cake.js";
@@ -99,6 +105,11 @@ ${structWgslOf("FaceUniforms", FACE_UNIFORM_TABLE)}
   // not be, or the top hangs a curtain over the honey between them.
   const MESHER_CLIFF_METERS = 0.015;
   const MESHER_TOP_CLIFF_METERS = 0.01;
+  // The margin of the stack's bound, in metres, and the coat's bulge, as a
+  // fraction of the topping's thickness, unitless, from
+  // src/cake/resolve.js, which stackTopMeters() reads.
+  const BOUND_MARGIN_METERS = ${toGlslFloat(BOUND_MARGIN_METERS)};
+  const SKIRT_BULGE_PER_THICKNESS = ${toGlslFloat(SKIRT_BULGE_PER_THICKNESS)};
   // How far outside the part's bound a ray starts, in metres.
   const MESHER_MARGIN_METERS = 0.005;
   const MESHER_MAX_STEPS = 64;
@@ -107,7 +118,10 @@ ${structWgslOf("FaceUniforms", FACE_UNIFORM_TABLE)}
   const MESHER_SNAP_METERS = 0.001;
   const MESHER_SNAP_STEPS = 3;
   const MESHER_SNAP_EPSILON_METERS = 0.0005;
-  const MESHER_SURFACE_EPSILON_METERS = 0.0002;
+  // How near the surface a ray must come to have landed, in metres, and so
+  // how high the mesh may float: at 0.2 mm the cake's top hid much of the
+  // flakes and sesame seeds, which stand about 0.5 mm above it.
+  const MESHER_SURFACE_EPSILON_METERS = 0.00005;
   // The corners of a cell's two triangles, as cornersOf() numbers them.
   const CELL_INDICES = array<i32, 6>(0, 1, 2, 2, 1, 3);
   const VERTEX_SPARE = 1.0;
@@ -120,8 +134,33 @@ ${structWgslOf("FaceUniforms", FACE_UNIFORM_TABLE)}
     origin: vec3f,
   }
 
+  // The top of the stack without its decorations, in metres: what
+  // writeCakeBounds() in src/cake/resolve.js gives a cake with none. The
+  // uniform stackBoundTopMeters rises with each decoration that drops, which
+  // must mesh nothing. As there, a length below 0, which a spring can pass
+  // through, counts as 0.
+  fn stackTopMeters() -> f32 {
+    var irregularity = 0.0;
+    var layerTop = cake.toppingBaseMeters;
+    var usedSlotShare = 0.0;
+    for (var slot = 0; slot < LAYER_SLOTS; slot++) {
+      if (slot >= cake.layerCount) { break; }
+      let shape = cake.layerShapes[slot];
+      if (shape.y <= 0.0) { continue; }
+      irregularity = max(irregularity, cake.layerCrumbs[slot].w);
+      layerTop = max(layerTop, shape.x + shape.y);
+      usedSlotShare += min(shape.y / LAYER_BLEND_FADE_METERS, 1.0);
+    }
+    return layerTop + irregularity +
+      max(cake.wonky, 0.0) * (WONKY_RISE_METERS + WONKY_LUMP_METERS) *
+        usedSlotShare +
+      (1.0 + SKIRT_BULGE_PER_THICKNESS) *
+        max(cake.toppingThicknessMeters, 0.0) +
+      max(cake.toppingPileMeters, 0.0) + BOUND_MARGIN_METERS;
+  }
+
   // The bounding cylinder of the face's part: its bottom, its radius and
-  // its top, in metres.
+  // its top, in metres, the stack's without its decorations.
   fn partBound() -> vec3f {
     if (face.isPlate == 1) {
       return vec3f(
@@ -133,7 +172,7 @@ ${structWgslOf("FaceUniforms", FACE_UNIFORM_TABLE)}
     return vec3f(
       cake.stackBoundBottomMeters,
       cake.stackBoundRadiusMeters,
-      cake.stackBoundTopMeters
+      stackTopMeters()
     );
   }
 
@@ -182,7 +221,7 @@ ${structWgslOf("FaceUniforms", FACE_UNIFORM_TABLE)}
     for (var i = 0; i < MESHER_MAX_STEPS; i++) {
       let d = smoothFieldOf(
         ray.origin + ray.direction * alongMeters,
-        HIDE_NONE,
+        HIDE_DECORATIONS,
         isPlate
       );
       if (d < MESHER_SURFACE_EPSILON_METERS) {
@@ -205,15 +244,15 @@ ${structWgslOf("FaceUniforms", FACE_UNIFORM_TABLE)}
       ray.origin + ray.direction * select(nearestMeters, alongMeters, isLanded);
     if (!isLanded) {
       for (var i = 0; i < MESHER_SNAP_STEPS; i++) {
-        position -= smoothNormalAt(position, HIDE_NONE, isPlate) *
-          smoothFieldOf(position, HIDE_NONE, isPlate);
+        position -= smoothNormalAt(position, HIDE_DECORATIONS, isPlate) *
+          smoothFieldOf(position, HIDE_DECORATIONS, isPlate);
       }
-      let left = abs(smoothFieldOf(position, HIDE_NONE, isPlate));
+      let left = abs(smoothFieldOf(position, HIDE_DECORATIONS, isPlate));
       if (left >= MESHER_SNAP_EPSILON_METERS) { return missed; }
     }
     return Vertex(
       vec4f(position, 1.0),
-      vec4f(smoothNormalAt(position, HIDE_NONE, isPlate), VERTEX_SPARE)
+      vec4f(smoothNormalAt(position, HIDE_DECORATIONS, isPlate), VERTEX_SPARE)
     );
   }
 
@@ -340,7 +379,8 @@ export const createMeshes = (device) =>
 /** #### Creates the mesher, once its pipelines have compiled
  * - The stack is traced uncut, from a copy of the cake's uniforms with
  *   `CUT_UNIFORMS` at 0, so eating a slice traces nothing.
- * - Rejects where the shader or a pipeline is invalid.
+ * - Rejects where the shader or a pipeline is invalid. It compiles one
+ *   pipeline at a time, as createMeshPass() in pass.js does.
  * @param cakeLayout The layout of the `cake` struct, from layoutOf().
  * @param cakeOffset Where the struct starts in `uniformBuffer`, in bytes.
  * @param device The device, from createDevice().
@@ -376,15 +416,15 @@ export const createMesher = async ({
     bindGroupLayouts: [cakeBindGroupLayout, faceBindGroupLayout],
   });
   const module = await createShaderModule(mesherWgsl, device, "mesher");
-  const [tracePipeline, indexPipeline, placePipeline] = await Promise.all(
-    ["traceMain", "indexMain", "placeMain"].map((entryPoint) =>
-      device.createComputePipelineAsync({
-        compute: { entryPoint, module },
-        label: `mesher ${entryPoint}`,
-        layout,
-      }),
-    ),
-  );
+  const createPipeline = (entryPoint) =>
+    device.createComputePipelineAsync({
+      compute: { entryPoint, module },
+      label: `mesher ${entryPoint}`,
+      layout,
+    });
+  const tracePipeline = await createPipeline("traceMain");
+  const indexPipeline = await createPipeline("indexMain");
+  const placePipeline = await createPipeline("placeMain");
 
   const uncutBuffer = device.createBuffer({
     label: "uncut cake",

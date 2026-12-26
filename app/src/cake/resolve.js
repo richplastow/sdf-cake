@@ -21,7 +21,7 @@ import {
 // The margin by which each bounding cylinder passes its part's extent, in
 // radius and at both ends: 2 mm, which covers the march's own slop and
 // nothing else.
-const BOUND_MARGIN_METERS = 0.002;
+export const BOUND_MARGIN_METERS = 0.002;
 // The multiplier on a sponge's shade where a recipe gives no
 // `spongeShadeTint`: three linear (not sRGB) channels, r, g and b, of
 // luminance about 1, so the shade turns a warm red, richer, not darker. A
@@ -58,7 +58,7 @@ const NO_PART_COLOR = "#000000";
 // grown by the thickness, as a fraction of the thickness, unitless: the
 // smooth minimum reads up to a quarter of its blend less, and
 // src/sdf/topping.js sets that blend to the thickness.
-const SKIRT_BULGE_PER_THICKNESS = 0.25;
+export const SKIRT_BULGE_PER_THICKNESS = 0.25;
 // The ids of a plate's textures, which a palette entry names by its
 // `texture`, left out for plain: src/sdf/plate.js templates them into the
 // shader, so the two never drift.

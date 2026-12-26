@@ -4,6 +4,8 @@
  *   occlusionAt(), which walk the field and so live in
  *   src/webgpu/march/trace.js. The caller works those two terms out, and
  *   shadeAt() takes them as numbers.
+ * - shadeAt()'s body is in shadeAlbedoAt(), which takes the albedo too, for
+ *   a decoration drawn as a mesh, which knows its own.
  * - Lighting is done in world space, where `frame` keeps the lights, not in
  *   view space, where Three.js does: only the angles between directions
  *   matter, and those are the same in both.
@@ -122,6 +124,41 @@ export const surfaceWgsl = /* wgsl */ `
     keyShare: f32,
     cavityOcclusion: f32
   ) -> ReflectedLight {
+    // A worn metal plate's patina, scratch and bump height, worked out once
+    // for the pixel; every other pixel leaves it 0.
+    var plateWear = vec3f(0.0);
+    if (
+      abs(materialId - MATERIAL_PLATE) < 0.5 &&
+      isPlateTexture(PLATE_TEXTURE_WORN_METAL)
+    ) {
+      plateWear = plateWearAt(point);
+    }
+    return shadeAlbedoAt(
+      materialId,
+      normal,
+      point,
+      toViewer,
+      keyShare,
+      cavityOcclusion,
+      cakeAlbedoOf(materialId, plateWear, point),
+      plateWear
+    );
+  }
+
+  // The light shadeAt() gives, for a caller that knows the point's albedo,
+  // linear and before any cavity warms it, and a worn metal plate's
+  // plateWear, vec3f(0.0) for anything else. For a decoration it reads
+  // neither the cake's field nor the scatter.
+  fn shadeAlbedoAt(
+    materialId: f32,
+    normal: vec3f,
+    point: vec3f,
+    toViewer: vec3f,
+    keyShare: f32,
+    cavityOcclusion: f32,
+    plainAlbedo: vec3f,
+    plateWear: vec3f
+  ) -> ReflectedLight {
     // A holed layer's cavities: their occlusion, faded in with the hole
     // strength up to AO_FADE_STRENGTH, warms the albedo by its depth, and
     // scales the indirect light once that is in. A layer whose holes are
@@ -147,16 +184,7 @@ export const surfaceWgsl = /* wgsl */ `
         );
       }
     }
-    // A worn metal plate's patina, scratch and bump height, worked out once
-    // for the pixel; every other pixel leaves it 0.
-    var plateWear = vec3f(0.0);
-    if (
-      abs(materialId - MATERIAL_PLATE) < 0.5 &&
-      isPlateTexture(PLATE_TEXTURE_WORN_METAL)
-    ) {
-      plateWear = plateWearAt(point);
-    }
-    var albedo = cakeAlbedoOf(materialId, plateWear, point);
+    var albedo = plainAlbedo;
     if (occlusion < 1.0) {
       albedo = warmedCrumbAlbedo(albedo, 1.0 - occlusion);
     }

@@ -104,20 +104,30 @@ export const CAKE_UNIFORM_TABLE = [
 export const CUT_UNIFORMS = ["biteShare", "eatenAngleRadians"];
 
 /** #### The cake's uniforms whose change needs no meshing
- * - The cut is made per pixel, a colour is read per pixel, and the flames'
- *   clock moves only the flames, which are not meshed. The other uniforms
- *   that only the shading reads are left in, as they change only with the
- *   shape.
+ * - The cut is made per pixel, a colour is read per pixel, and the
+ *   decorations, the scatter and the flames are meshes of their own, placed
+ *   from these uniforms in every frame; `stackBoundTopMeters` rises with the
+ *   tallest of them. The other uniforms that only the shading reads are left
+ *   in, as they change only with the shape.
  */
 export const NON_SHAPE_UNIFORMS = [
   ...CUT_UNIFORMS,
+  "decorationCount",
+  "decorationKinds",
   "decorationLooks",
+  "decorationPlacements",
+  "decorationTurns",
   "flameSeconds",
   "layerColors",
   "plateAccentColor",
   "plateColor",
+  "scatterCellMeters",
   "scatterColor",
+  "scatterKind",
+  "scatterScale",
+  "scatterShower",
   "spongeShadeTint",
+  "stackBoundTopMeters",
   "toppingColor",
 ];
 
@@ -130,6 +140,8 @@ export const NON_SHAPE_UNIFORMS = [
  *   WebGPU's depth, 0 at the near plane to 1 at the far. `keyShadowMatrix`
  *   takes one to the clip space of the shadow map, seen from the key light,
  *   whose depth is 0 nearest the light.
+ * - `scatterHalfCells` is how many of the scatter's cells are drawn each way
+ *   from the axis, from scatterHalfCellsOf() in mesh/faces.js.
  * - `drawingBufferSize` is in pixels, and the rest as the GLSL has them.
  */
 export const FRAME_UNIFORM_TABLE = [
@@ -147,6 +159,7 @@ export const FRAME_UNIFORM_TABLE = [
   ["colorSchemeBlend", "f32"],
   ["grazingDim", "f32"],
   ["viewportAspect", "f32"],
+  ["scatterHalfCells", "i32"],
 ];
 
 /** #### Says which components of a struct haveComponentsChanged() compares

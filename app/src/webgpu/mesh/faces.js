@@ -1,16 +1,26 @@
 /**
  * @fileoverview
  * The faces the mesher turns the cake into, each a grid of cells over one
- * part of it, and the counts and sizes their buffers take. Pure: nothing
- * here touches WebGPU, so Node can run it.
+ * part of it, the counts and sizes their buffers take, and how much of the
+ * scatter's grid is drawn. Pure: nothing here touches WebGPU, so Node can
+ * run it.
  */
 
 /** A vertex's size, in bytes: its position and whether it is valid, then its
  * normal and a spare number, each a `vec4f`. */
 export const VERTEX_BYTES = 32;
 
+// The coverage at which the topping's cap is full, unitless, as
+// src/webgpu/sdf/topping.js has it.
+const COVERAGE_TOP = 0.5;
 const INDEX_BYTES = 4; // a u32
 const INDICES_PER_CELL = 6; // two triangles
+// The most scattered items drawn, one a cell, and so the most cells each way
+// from the axis. A settled cake needs 400. As one cake turns into a wider
+// one its old, close cells may need more for a moment, as they sink: those
+// farthest from the axis are then left out.
+const SCATTER_MAX_INSTANCES = 1024;
+const SCATTER_MAX_HALF_CELLS = 0.5 * Math.sqrt(SCATTER_MAX_INSTANCES);
 const TRIANGLES_PER_CELL = 2;
 
 /** #### The faces, each a grid of `columns` by `rows` cells
@@ -69,6 +79,35 @@ export const indexCountOf = ({ columns, rows }) =>
  * @param face A face, from `FACES`.
  */
 export const isSheet = ({ made }) => made === "sheet";
+
+/** #### Counts the scatter's cells to draw each way from the axis
+ * - They cover the flat of the topping's cap, its radius less the rounding of
+ *   its edge, as scatterFlatRadius() in src/webgpu/sdf/decorations.js works
+ *   it out: every item drawn lies wholly within it.
+ * - Allocates nothing, so it is safe on the per-frame path.
+ * @param uniforms The cake's uniforms.
+ * @returns A whole number of cells, `n`, so `2n` by `2n` are drawn; 0 where
+ *   nothing is scattered.
+ */
+export const scatterHalfCellsOf = (uniforms) => {
+  const cellMeters = uniforms.scatterCellMeters.value;
+  const hasScatter =
+    uniforms.scatterKind.value > 0 && uniforms.scatterScale.value > 0;
+  if (!hasScatter || cellMeters <= 0) return 0;
+  const thicknessMeters = uniforms.toppingThicknessMeters.value;
+  const capShare = Math.min(uniforms.toppingCoverage.value / COVERAGE_TOP, 1);
+  const capRadiusMeters =
+    Math.max(capShare, 0) *
+    (uniforms.toppingRadiusMeters.value + thicknessMeters);
+  const roundingMeters = Math.min(
+    uniforms.toppingRoundingMeters.value,
+    0.5 * thicknessMeters,
+    capRadiusMeters,
+  );
+  const flatMeters = capRadiusMeters - roundingMeters;
+  if (flatMeters <= 0) return 0;
+  return Math.min(Math.ceil(flatMeters / cellMeters), SCATTER_MAX_HALF_CELLS);
+};
 
 /** #### Counts a face's triangles, dropped cells' included
  * @param face A face, from `FACES`.

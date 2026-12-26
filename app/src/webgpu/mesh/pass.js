@@ -16,16 +16,21 @@ const TRIANGLE_VERTEX_COUNT = 3; // one triangle covers the viewport
 /** #### Creates the mesh view's render passes
  * - The first draws the key light's shadow map, in every frame, as the light
  *   turns with the viewer.
- * - The second draws the empty ground, then every mesh that is drawn, twice:
- *   its depth, less what is cut from it, and then the colour of the pixels
- *   whose depth is left, so each is shaded once. It is antialiased, with no
- *   face culled, as a cut lets the inside of the outside show.
+ * - The second draws the empty ground, then every mesh and decoration that is
+ *   drawn, twice: its depth, less what is cut from it, and then the colour of
+ *   the pixels whose depth is left, so each is shaded once. It is
+ *   antialiased, with no face culled, as a cut lets the inside of the outside
+ *   show.
  * - Compiles its pipelines without blocking the page, and rejects where the
- *   shader or a pipeline is invalid.
+ *   shader or a pipeline is invalid. It compiles one at a time, never side by
+ *   side: macOS's Metal compiler has aborted in LLVM's parsing of its own
+ *   options, each time with two compiles running in it, which are taken to
+ *   have collided (three crash reports, macOS 26, 26 December 2026).
  * @param bindGroup The bind group of the `frame` and `cake` uniforms.
  * @param bindGroupLayout The layout `bindGroup` was made with.
  * @param device The device, from createDevice().
  * @param format The texture format of the view it draws to.
+ * @param instances The decorations, from createInstances().
  * @param meshes The meshes, from createMeshes().
  * @returns `draw`, which takes a GPUCommandEncoder and the GPUTextureView to
  *   draw to, and encodes both passes; and `resize`, which takes the
@@ -37,6 +42,7 @@ export const createMeshPass = async ({
   bindGroupLayout,
   device,
   format,
+  instances,
   meshes,
 }) => {
   const module = await createShaderModule(meshShaderWgsl, device, "mesh");
@@ -44,6 +50,7 @@ export const createMeshPass = async ({
     bindGroup,
     bindGroupLayout,
     device,
+    instances,
     meshes,
     module,
   });
@@ -63,57 +70,65 @@ export const createMeshPass = async ({
       multisample: { count: SAMPLE_COUNT },
       vertex: { ...vertex, module },
     });
-  const faceVertex = {
-    buffers: [
-      {
-        arrayStride: VERTEX_BYTES,
-        attributes: [
-          { format: "float32x4", offset: 0, shaderLocation: 0 },
-          {
-            format: "float32x4",
-            offset: NORMAL_OFFSET_BYTES,
-            shaderLocation: 1,
-          },
-        ],
-      },
-    ],
-    entryPoint: "faceVertexMain",
-  };
+  const buffers = [
+    {
+      arrayStride: VERTEX_BYTES,
+      attributes: [
+        { format: "float32x4", offset: 0, shaderLocation: 0 },
+        {
+          format: "float32x4",
+          offset: NORMAL_OFFSET_BYTES,
+          shaderLocation: 1,
+        },
+      ],
+    },
+  ];
   // Depth alone, with the cut's discards: the colour target is not written.
-  const createCutPipeline = (fragmentName) =>
-    createPipeline(fragmentName, { writeMask: 0 }, faceVertex, {
-      depthCompare: "less",
-      depthWriteEnabled: true,
-    });
-  const createColorPipeline = (fragmentName) =>
-    createPipeline(fragmentName, {}, faceVertex, {
-      depthCompare: "equal",
-      depthWriteEnabled: false,
-    });
-  const [emptyPipeline, plate, stack, plateCut, sheetCut, stackCut] =
-    await Promise.all([
-      createPipeline(
-        "emptyFragmentMain",
-        {},
-        { entryPoint: "emptyVertexMain" },
-        { depthCompare: "always", depthWriteEnabled: false },
-      ),
-      createColorPipeline("plateFragmentMain"),
-      createColorPipeline("stackFragmentMain"),
-      createCutPipeline("plateCutMain"),
-      createCutPipeline("sheetCutMain"),
-      createCutPipeline("stackCutMain"),
-    ]);
-  const colorPipelines = pipelinesOfMeshes(meshes, {
-    plate,
-    sheet: stack,
-    stack,
+  const createCutPipeline = (fragmentName, entryPoint = "faceVertexMain") =>
+    createPipeline(
+      fragmentName,
+      { writeMask: 0 },
+      { buffers, entryPoint },
+      { depthCompare: "less", depthWriteEnabled: true },
+    );
+  const createColorPipeline = (fragmentName, entryPoint = "faceVertexMain") =>
+    createPipeline(
+      fragmentName,
+      {},
+      { buffers, entryPoint },
+      { depthCompare: "equal", depthWriteEnabled: false },
+    );
+  // Makes the pipelines instances.draw() takes. A decoration's depth and its
+  // colour share a vertex entry point, so that the two depths agree.
+  const createInstancePipelines = async (createOne) => ({
+    cell: await createOne("cell"),
+    flame: await createOne("flame"),
+    slot: await createOne("slot"),
+    wick: await createOne("wick"),
   });
+  const emptyPipeline = await createPipeline(
+    "emptyFragmentMain",
+    {},
+    { entryPoint: "emptyVertexMain" },
+    { depthCompare: "always", depthWriteEnabled: false },
+  );
   const cutPipelines = pipelinesOfMeshes(meshes, {
-    plate: plateCut,
-    sheet: sheetCut,
-    stack: stackCut,
+    plate: await createCutPipeline("plateCutMain"),
+    sheet: await createCutPipeline("sheetCutMain"),
+    stack: await createCutPipeline("stackCutMain"),
   });
+  const instanceCutPipelines = await createInstancePipelines((name) =>
+    createCutPipeline("instanceCutMain", `${name}VertexMain`),
+  );
+  const stackColor = await createColorPipeline("stackFragmentMain");
+  const colorPipelines = pipelinesOfMeshes(meshes, {
+    plate: await createColorPipeline("plateFragmentMain"),
+    sheet: stackColor,
+    stack: stackColor,
+  });
+  const instanceColorPipelines = await createInstancePipelines((name) =>
+    createColorPipeline(`${name}FragmentMain`, `${name}VertexMain`),
+  );
 
   // Made once, with the views replaced as they change, so a draw allocates
   // none. Only the resolved picture is kept.
@@ -147,7 +162,9 @@ export const createMeshPass = async ({
       pass.setPipeline(emptyPipeline);
       pass.draw(TRIANGLE_VERTEX_COUNT);
       drawMeshes(meshes, pass, cutPipelines);
+      instances.draw(pass, instanceCutPipelines);
       drawMeshes(meshes, pass, colorPipelines);
+      instances.draw(pass, instanceColorPipelines);
       pass.end();
     },
     resize: (width, height) => {

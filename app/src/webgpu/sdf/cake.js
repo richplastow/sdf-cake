@@ -18,11 +18,11 @@ import { toGlslFloat } from "../../sdf/decorations.js";
  *   roughness and metalness. A layer's albedo and roughness are an
  *   inclusion's, ids 50 to 53, where the point hit lies in one; so is a
  *   stone plate's, where its grit speckles the surface. It leaves out what
- *   is hidden, nothing for `HIDE_NONE`, or the topping, a translucent layer
- *   or a translucent decoration, as `HIDE_*` and a slot name them. For a
- *   shadow ray, it reads the layers and the plate without their holes, the
- *   candles without their flames and the decorations without their slab's
- *   shortcut.
+ *   is hidden, nothing for `HIDE_NONE`, or the topping, a translucent layer,
+ *   a translucent decoration or every decoration, as `HIDE_*` and a slot
+ *   name them. For a shadow ray, it reads the layers and the plate without
+ *   their holes, the candles without their flames and the decorations
+ *   without their slab's shortcut.
  * - The eaten cut is a wedge about +X, or, as `biteShare` goes from 0 to 1,
  *   a squashed elliptical bite out of the rim there, which biteDistance()
  *   gives; a share between the two mixes their cuts.
@@ -36,10 +36,13 @@ export const cakeWgsl = /* wgsl */ `
   const DECORATION_METALNESS = 0.0; // no decoration is a metal
   // What cakeFieldOf() hides: nothing, or the topping alone. A slot, 0 to
   // LAYER_SLOTS - 1, hides that layer and the topping. HIDE_DECORATION_FIRST
-  // plus a decoration's slot hides that decoration alone.
+  // plus a decoration's slot hides that decoration alone, and
+  // HIDE_DECORATIONS, one past the last of those, every decoration and the
+  // scatter, which the mesh view draws as meshes of their own.
   const HIDE_NONE = -1;
   const HIDE_TOPPING = LAYER_SLOTS;
   const HIDE_DECORATION_FIRST = LAYER_SLOTS + 1;
+  const HIDE_DECORATIONS = HIDE_DECORATION_FIRST + DECORATION_SLOTS;
   // How far inside its plain layer a point must lie to show an inclusion,
   // in metres, as a distance: deeper than the layer's own surface, so only
   // a cut face shows them, never the outer surface.
@@ -248,8 +251,9 @@ export const cakeWgsl = /* wgsl */ `
   // so the cut passes through all three and the plate's gate reads them.
   // With the topping or a layer hidden, the topping is left out, and a
   // hidden slot is left out of the stack too, as a translucent part covers
-  // what is left. A hidden decoration is left out alone. A shadow ray
-  // reads the layers without their holes and the candles without their
+  // what is left. A hidden decoration is left out alone, and so are all of
+  // them, with the scatter, for HIDE_DECORATIONS. A shadow ray reads the
+  // layers without their holes and the candles without their
   // flames, as no light passes through crumb and a flame casts no shadow,
   // and the decorations without their slab's shortcut, as
   // decorationsField() says.
@@ -364,12 +368,14 @@ export const cakeWgsl = /* wgsl */ `
       );
       if (topping.x < whole.x) { whole = topping; }
     }
-    let decorations = decorationsField(
-      p,
-      hidden - HIDE_DECORATION_FIRST,
-      isShadowRay
-    );
-    if (decorations.x < whole.x) { whole = decorations; }
+    if (hidden != HIDE_DECORATIONS) {
+      let decorations = decorationsField(
+        p,
+        hidden - HIDE_DECORATION_FIRST,
+        isShadowRay
+      );
+      if (decorations.x < whole.x) { whole = decorations; }
+    }
     whole.x = eatenStackDistance(p, whole.x);
     return whole;
   }
