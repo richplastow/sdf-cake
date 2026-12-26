@@ -34,8 +34,10 @@ import { instancesWgsl } from "./instances.js";
  *   The last reads the field with the topping hidden, as its faces were
  *   traced. A pixel over a pore is shaded at the pore's wall, with the
  *   field's normal and the crumb's occlusion; one of a surface with no pores
- *   keeps the mesh's point and normal. The key light's shadow is read from
- *   the shadow map, at group 1.
+ *   keeps the mesh's point and normal. A lower detail leaves the field's
+ *   normals out, by `frame.fieldNormals`, and the lowest the pores' depth
+ *   too, by `frame.relief`. The key light's shadow is read from the shadow
+ *   map, at group 1.
  * - The decorations' own entry points are in instances.js, and the glaze
  *   shell's in glaze.js.
  */
@@ -257,6 +259,10 @@ ${glazeWgsl}
   // ran out the material nearest to where it stopped; then the normal's
   // four; then the depth's. A GPU's compiler pastes the whole field in at
   // each call written, so one call keeps the shader small.
+  //
+  // A lower detail makes fewer. With frame.fieldNormals off the normal's four
+  // are left out and the mesh's normal stays; with frame.relief off no pixel
+  // is moved. With both off each pixel makes one read, for its material.
   fn surfaceOf(
     direction: vec3f,
     hidden: i32,
@@ -271,6 +277,7 @@ ${glazeWgsl}
     // Which read it is on: -1 for the march's, 0 to 3 for the normal's
     // corners, and 4 for the depth's.
     var stage = -1;
+    let hasFieldNormals = frame.fieldNormals == 1;
     for (var i = 0; i < SURFACE_MAX_READS; i++) {
       let corner = 2.0 * vec3f(
         f32(((stage + 3) >> 1) & 1),
@@ -286,9 +293,9 @@ ${glazeWgsl}
         surface.materialId = field.y;
         if (i == 0) {
           let isPitted = isPittedAt(field.y);
-          surface.isRelief = field.x >=
+          surface.isRelief = frame.relief == 1 && field.x >=
             select(RELIEF_START_METERS, SURFACE_EPSILON_METERS, isPitted);
-          if (!surface.isRelief && !isPitted) { break; }
+          if (!surface.isRelief && !(isPitted && hasFieldNormals)) { break; }
           stepFactor = marchStepFactor();
         }
         if (
@@ -297,7 +304,7 @@ ${glazeWgsl}
           alongMeters >= RELIEF_MAX_METERS ||
           i == RELIEF_MAX_STEPS
         ) {
-          stage = 0;
+          stage = select(4, 0, hasFieldNormals);
         } else {
           alongMeters =
             min(alongMeters + stepFactor * field.x, RELIEF_MAX_METERS);

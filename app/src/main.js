@@ -3,7 +3,7 @@
  * Entry point: leads the visitor round the tour's pages, src/tour/pages.js,
  * from the page the location hash names, or the welcome page: a welcome dialog,
  * four cakes to guess, prompted by src/tour/guess.js, a fun-facts dialog, the
- * presentation cakes and a thank-you dialog. Raymarches the page's cake, or
+ * presentation cakes and a thank-you dialog. Draws the page's cake, or
  * nothing on a dialog's page, lit by the scene's lights, on a transparent
  * canvas, and turns it slowly like a turntable. A drag on the canvas turns and
  * tilts it, pausing the slow turn while held; the scroll wheel, a trackpad's
@@ -28,36 +28,39 @@
  * toggles, then the rendering engine, WebGL or WebGPU, which R switches too;
  * the tour is paused while it is open. Its Performance button swaps it for the
  * Performance popup, which is not modal, so the tour carries on and every
- * control and key still works: in Auto the app holds the highest shadows,
- * occlusion, reflections and resolution that keep about 30 frames a second,
- * on the pages that show a cake, src/scene/auto-quality.js, and in Manual the
- * visitor sets each. Q, which no visitor is told of, opens and closes that
- * popup. Each presentation cake
- * with a script, src/tour/scripts.js, captions where its sliders are, and
- * autoplays, src/tour/autoplay.js: the visitor's own arrow or slider pauses
- * it, and the Play/Pause button at the top right, or the P key, resumes it.
- * There the visitor's moves keep to autoplay's path, src/tour/path.js, one
- * stop at a time, and a blocked one prompts the key that works. The camera
- * stays fitted to the cake. That is the whole of Presentation Mode, the only
- * mode so far.
+ * control and key still works: in Auto the app holds the highest quality that
+ * keeps about 30 frames a second, on the pages that show a cake, and in Manual
+ * the visitor sets each lever: the resolution, and, for the engine drawing,
+ * WebGPU's detail, src/scene/auto-detail.js, or WebGL's shadows, occlusion and
+ * reflections, src/scene/auto-quality.js. Q, which no visitor is told of,
+ * opens and closes that popup. Each presentation cake with a script,
+ * src/tour/scripts.js, captions where its sliders are, and autoplays,
+ * src/tour/autoplay.js: the visitor's own arrow or slider pauses it, and the
+ * Play/Pause button at the top right, or the P key, resumes it. There the
+ * visitor's moves keep to autoplay's path, src/tour/path.js, one stop at a
+ * time, and a blocked one prompts the key that works. The camera stays fitted
+ * to the cake. That is the whole of Presentation Mode, the only mode so far.
  *
- * A frame is one draw of the quad to the canvas, or, when a soft term is
- * asked for at a lower resolution, several passes, some to render targets
- * (src/scene/frame-passes.js, ADR 004). The app starts in Auto, unless the
- * page's query string names a lever, which starts it in Manual,
- * src/scene/quality.js: `shadows`, `occlusion` and `reflections` (`max`,
- * `half`, `quarter`, `eighth` or `off`) and `resolution` (`max`, `full`,
- * `four-fifths`, `two-thirds`, `half` or `third`). `split=on` asks for the
- * split frame in either mode.
+ * The app starts in Auto, unless the page's query string names a lever, which
+ * starts it in Manual, src/scene/quality.js: `detail` (`max`, `high`, `medium`
+ * or `low`), `shadows`, `occlusion` and `reflections` (`max`, `half`,
+ * `quarter`, `eighth` or `off`) and `resolution` (`max`, `full`,
+ * `four-fifths`, `two-thirds`, `half` or `third`).
  *
  * Two renderers share the one animation loop (ADR 006), each with a canvas
- * of its own: the WebGL one, which all of the above describes, and a WebGPU
- * one, whose code loads only when the engine is first switched to it, by R,
- * Help or `renderer=webgpu` in the query string, src/scene/engine.js. It
- * draws the cake as a mesh, or marches it as the WebGL one does where the
- * query says `view=march`. The loop steps everything the same way for both,
- * but for Auto, which holds its levels while WebGPU draws, and draws each
- * frame with one of them. Where WebGPU is missing or fails, WebGL draws on.
+ * of its own, and the loop steps everything the same way for both, but for
+ * Auto, which has a controller for each, and draws each frame with one of
+ * them. The WebGPU one is the default, src/scene/engine.js. Its code loads
+ * when the engine is first wanted, at the start unless the query string says
+ * `renderer=webgl`, and WebGL draws under the loading screen until it is
+ * ready. It draws the cake as a mesh, or marches it as the WebGL one does
+ * where the query says `view=march`. Where WebGPU is missing or fails, WebGL
+ * draws on.
+ *
+ * A frame of the WebGL one is one draw of the quad to the canvas, or, when a
+ * soft term is asked for at a lower resolution, several passes, some to render
+ * targets (src/scene/frame-passes.js, ADR 004). `split=on` asks for that split
+ * frame in either mode.
  */
 
 import {
@@ -106,6 +109,12 @@ import {
 } from "./motion/cake-motion.js";
 import { CAMERA_SPRING, createSpring, stepSpring } from "./motion/spring.js";
 import { uniformVectorsOf } from "./raymarch/uniform-budget.js";
+import {
+  createAutoDetailState,
+  qualityOfAutoDetail,
+  settleAutoDetail,
+  stepAutoDetail,
+} from "./scene/auto-detail.js";
 import {
   createAutoState,
   qualityOfAuto,
@@ -328,15 +337,34 @@ rig.add(
 const quad = createRaymarchQuad(camera);
 scene.add(rig, quad);
 
-// The quality: the mode and the four levers' levels, at first what the query
-// string asks for, and the passes that draw it, both replaced whenever the
-// mode or a level changes. In Auto, `autoState` holds its controller's
-// state, else `null`.
+// The quality: the mode and every lever's level, at first what the query
+// string asks for, and the passes that draw it in WebGL, both replaced
+// whenever the mode or a level changes.
 const hasSplitFrame = isSplitSupported(renderer);
 let quality = qualityOfQuery(hasSplitFrame, location.search);
 let framePasses = framePassesOf(hasSplitFrame, quality);
-let autoState = quality.mode === "auto" ? createAutoState(quality) : null;
 const frameTargets = createFrameTargets();
+// Auto's controller for each engine, whose levers differ but for the
+// resolution, which they share. In Auto, `autoState` holds the state of the
+// one for `autoEngine`, made by the first frame that engine draws; both are
+// `null` until then, and in Manual.
+const autoControllers = {
+  webgl: {
+    createState: createAutoState,
+    qualityOf: qualityOfAuto,
+    settle: settleAuto,
+    step: (ceiling, frameSeconds, state) =>
+      stepAuto(ceiling, frameSeconds, hasSplitFrame, state),
+  },
+  webgpu: {
+    createState: createAutoDetailState,
+    qualityOf: qualityOfAutoDetail,
+    settle: settleAutoDetail,
+    step: stepAutoDetail,
+  },
+};
+let autoEngine = null;
+let autoState = null;
 
 // The engine: the one wanted, which a query, R or a radio sets and Help
 // shows at once, and the one that drew the last frame, `null` before the
@@ -351,8 +379,10 @@ let engineDrawing = null;
 let webgpuRenderer = null;
 let webgpuStart = null;
 // Which of its views the WebGPU engine draws, and what its canvas's
-// `data-remesh-count` and `data-triangle-count` say, `null` until written.
+// `data-detail`, `data-remesh-count` and `data-triangle-count` say, `null`
+// until written.
 const webgpuView = viewOfQuery(location.search);
+let shownDetail = null;
 const shownCounts = { remeshCount: null, triangleCount: null };
 
 // Light Mode lights the scene brighter and flatter than Dark Mode. The mode,
@@ -717,7 +747,7 @@ const goToPage = (index, timeScale = 1, arrival = "other") => {
   pageIndex = index;
   const page = PAGES[index];
   if (!wasCake && isCakePage(page) && autoState !== null) {
-    settleAuto(autoState);
+    autoControllers[autoEngine].settle(autoState);
   }
   if (isCakePage(page)) {
     cakeIndex = recipeIndexOf(page, cakeIndex);
@@ -1172,11 +1202,12 @@ const setQuality = (next) => {
   syncPerformanceDialog();
 };
 // Takes a changed radio of the Performance popup. A switch to Auto starts
-// afresh from the levels Manual had set, and a switch to Manual keeps those
-// Auto had reached.
+// afresh, at the next frame, from the levels Manual had set, and a switch to
+// Manual keeps those Auto had reached.
 const onQualityRadio = (name, value) => {
   if (name === "quality-mode") {
-    autoState = value === "auto" ? createAutoState(quality) : null;
+    autoEngine = null;
+    autoState = null;
     setQuality({ ...quality, mode: value });
   } else {
     setQuality({ ...quality, [name]: value });
@@ -1218,6 +1249,14 @@ const showCounts = () => {
   }
 };
 
+// Writes the level of detail drawn to the WebGPU canvas, where it has changed.
+// The march view draws none, so it leaves the attribute unset.
+const showDetail = () => {
+  if (webgpuView !== "mesh" || quality.detail === shownDetail) return;
+  shownDetail = quality.detail;
+  webgpuCanvas.dataset.detail = shownDetail;
+};
+
 /** #### Loads the WebGPU renderer's code and makes the renderer
  * - Its first frame is the next one the loop draws while WebGPU is wanted.
  * - A failure at any point gives WebGPU up, whichever engine is wanted by
@@ -1229,6 +1268,7 @@ const loadWebgpuRenderer = async () => {
     const loaded = await createWebgpuRenderer({
       camera,
       canvas: webgpuCanvas,
+      detail: quality.detail,
       lights,
       onDeviceLost: (message) => {
         if (isWebgpuAvailable) giveUpWebgpu(`the device was lost, ${message}`);
@@ -1570,26 +1610,29 @@ const renderFrame = (timestampMs) => {
   // begun to fade, so the first draw's stall never counts, and only on a
   // page with a cake, as a page without one costs too little to judge by.
   // Setting the pixel ratio resizes, and so clears, the canvas, so it comes
-  // before the frame is drawn. The levels hold while WebGPU draws, and the
-  // frame that returns to WebGL settles Auto first, as the time it would
-  // judge is a WebGPU frame's.
+  // before the frame is drawn. The first frame an engine draws makes its
+  // controller a state from the levels the other reached, already settling, as
+  // the time it would judge is the other's. While the engine wanted is still
+  // being made the levels hold: its compiling slows the frames for a reason
+  // that will pass.
   const engine = webgpuRenderer === null ? "webgl" : engineWanted;
-  if (
-    autoState !== null &&
-    engine === "webgl" &&
-    engineDrawing === "webgpu"
-  ) {
-    settleAuto(autoState);
+  const isAutoDue = quality.mode === "auto" && engine === engineWanted;
+  if (isAutoDue && engine !== autoEngine) {
+    autoEngine = engine;
+    autoState = autoControllers[engine].createState(quality);
   }
   const pixelRatio = readPixelRatio();
   if (
-    autoState !== null &&
-    engine === "webgl" &&
+    isAutoDue &&
     !isLoading &&
     isCakePage(PAGES[pageIndex]) &&
-    stepAuto(renderScaleCeilingNow(), deltaSeconds, hasSplitFrame, autoState)
+    autoControllers[engine].step(
+      renderScaleCeilingNow(),
+      deltaSeconds,
+      autoState,
+    )
   ) {
-    setQuality({ ...quality, ...qualityOfAuto(autoState) });
+    setQuality({ ...quality, ...autoControllers[engine].qualityOf(autoState) });
   }
   const nextPixelRatio = pixelRatioToDraw(pixelRatio);
   if (nextPixelRatio !== drawnPixelRatio) {
@@ -1603,8 +1646,10 @@ const renderFrame = (timestampMs) => {
   }
   countFrame(deltaSeconds);
   if (engine === "webgpu") {
+    webgpuRenderer.setDetail(quality.detail);
     webgpuRenderer.draw();
     showCounts();
+    showDetail();
   } else {
     drawFrame(
       camera,

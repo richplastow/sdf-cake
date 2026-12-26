@@ -36,10 +36,15 @@ const TRIANGLES_PER_CELL = 2;
  *   planes of the eaten wedge, whose columns are radii.
  * - `wedgeSide`, on a sheet alone, is the plane it stands on: 1 for the one
  *   half the eaten angle round from +X towards +Z, -1 for the other.
+ * - `leastRows` is the fewest rows gridOf() in detail.js scales a face down
+ *   to. The two faces that meet at the plate's outer edge have it: each drops
+ *   its outermost cells, and with fewer rows those are wider than the faces
+ *   overlap, so a see-through ring runs round the plate.
  * - `isGlaze` marks the two faces of the glaze shell, the topping's own
  *   surface over the cake, traced and drawn only while isGlazed() says so.
  *   The faces of the stack are then traced with the topping hidden.
- * - The grids are first guesses, to tune by eye.
+ * - The grids are those of the `max` level of detail, and first guesses, to
+ *   tune by eye.
  */
 export const FACES = [
   { name: "top", part: "stack", columns: 384, rows: 128, made: "rays down" },
@@ -49,9 +54,17 @@ export const FACES = [
     part: "plate",
     columns: 384,
     rows: 96,
+    leastRows: 48,
     made: "rays down",
   },
-  { name: "rim", part: "plate", columns: 384, rows: 16, made: "rays inward" },
+  {
+    name: "rim",
+    part: "plate",
+    columns: 384,
+    rows: 16,
+    leastRows: 16,
+    made: "rays inward",
+  },
   { name: "under", part: "plate", columns: 192, rows: 32, made: "rays up" },
   {
     name: "cutA",

@@ -1091,6 +1091,13 @@ html[data-engine="webgpu"] .scene:not(.scene-webgpu) {
   margin-block-end: var(--setting-gap);
 }
 
+/* A setting that only one engine draws shows with that engine alone, and,
+   until the first frame names one in `data-engine`, with WebGL. */
+html:not([data-engine="webgpu"]) .setting-webgpu,
+html[data-engine="webgpu"] .setting-webgl {
+  display: none;
+}
+
 .setting-row {
   display: flex;
   flex-wrap: wrap;

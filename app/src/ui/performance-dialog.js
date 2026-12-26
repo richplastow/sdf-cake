@@ -2,8 +2,10 @@ import { connectPopup } from "./modal.js";
 
 /** #### Connects the Performance popup
  * - Finds the `.performance-dialog` element index.html holds, its radios,
- *   named `quality-mode`, `shadows`, `occlusion`, `reflections` and
- *   `resolution`, and its frame-rate line, `.frame-rate`.
+ *   named `quality-mode`, `detail`, `shadows`, `occlusion`, `reflections`
+ *   and `resolution`, and its frame-rate line, `.frame-rate`. The CSS shows
+ *   the detail only while the WebGPU engine draws, and the three after it
+ *   only while the WebGL one does.
  * - The popup is src/ui/modal.js's to open and close: not modal, at the
  *   upper left of the viewport, so the page behind stays live.
  * - Throws at once if the page lacks the popup, the Menu button or the
@@ -18,8 +20,8 @@ import { connectPopup } from "./modal.js";
  *   closing; `open`, which opens it, its frame-rate line blank;
  *   `showFrameRate`, taking the whole number of frames drawn a second; and
  *   `sync`, taking `isSplitSupported`, whether the device can draw the split
- *   frame, and `quality`, the `mode` and the four levers' levels, which
- *   checks and disables the radios to match.
+ *   frame, and `quality`, the `mode` and every lever's level, which checks
+ *   and disables the radios to match.
  */
 export const connectPerformanceDialog = ({
   isTouch,
@@ -65,9 +67,10 @@ export const connectPerformanceDialog = ({
         const { name, value } = radio;
         const isMode = name === "quality-mode";
         radio.checked = value === (isMode ? quality.mode : quality[name]);
-        // A term's levels between `max` and `off` need the split frame.
-        const needsSplit =
-          name !== "resolution" && value !== "max" && value !== "off";
+        // A term's levels between `max` and `off` need the split frame. The
+        // detail and the resolution need none.
+        const isTerm = !isMode && name !== "detail" && name !== "resolution";
+        const needsSplit = isTerm && value !== "max" && value !== "off";
         radio.disabled =
           !isMode &&
           (quality.mode === "auto" || (needsSplit && !isSplitSupported));

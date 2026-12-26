@@ -140,6 +140,8 @@ export const NON_SHAPE_UNIFORMS = [
  *   WebGPU's depth, 0 at the near plane to 1 at the far. `keyShadowMatrix`
  *   takes one to the clip space of the shadow map, seen from the key light,
  *   whose depth is 0 nearest the light.
+ * - `fieldNormals` and `relief` are the mesh view's detail, each 1 for on or 0
+ *   for off, as detailSettingsOf() in mesh/detail.js gives them.
  * - `scatterHalfCells` is how many of the scatter's cells are drawn each way
  *   from the axis, from scatterHalfCellsOf() in mesh/faces.js.
  * - `drawingBufferSize` is in pixels, and the rest as the GLSL has them.
@@ -159,6 +161,8 @@ export const FRAME_UNIFORM_TABLE = [
   ["colorSchemeBlend", "f32"],
   ["grazingDim", "f32"],
   ["viewportAspect", "f32"],
+  ["fieldNormals", "i32"],
+  ["relief", "i32"],
   ["scatterHalfCells", "i32"],
 ];
 

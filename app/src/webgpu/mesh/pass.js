@@ -43,10 +43,12 @@ const TRIANGLE_VERTEX_COUNT = 3; // one triangle covers the viewport
  * @param format The texture format of the view it draws to.
  * @param instances The decorations, from createInstances().
  * @param meshes The meshes, from createMeshes().
+ * @param shadowMapSize The shadow map's size, in texels along each side.
  * @returns `draw`, which takes a GPUCommandEncoder and the GPUTextureView to
- *   draw to, and encodes both passes; and `resize`, which takes the
- *   canvas's size in pixels, as the colour pass's own textures must have it,
- *   and must be called before the first draw.
+ *   draw to, and encodes both passes; `resize`, which takes the canvas's size
+ *   in pixels, as the colour pass's own textures must have it, and must be
+ *   called before the first draw; and `resizeShadowMap`, which takes the
+ *   shadow map's new size.
  */
 export const createMeshPass = async ({
   bindGroup,
@@ -55,6 +57,7 @@ export const createMeshPass = async ({
   format,
   instances,
   meshes,
+  shadowMapSize,
 }) => {
   const module = await createShaderModule(meshShaderWgsl, device, "mesh");
   const shadowMap = await createShadowMap({
@@ -64,6 +67,7 @@ export const createMeshPass = async ({
     instances,
     meshes,
     module,
+    size: shadowMapSize,
   });
   const layout = device.createPipelineLayout({
     bindGroupLayouts: [bindGroupLayout, shadowMap.mapBindGroupLayout],
@@ -244,5 +248,6 @@ export const createMeshPass = async ({
       colorAttachment.view = colorTexture.createView();
       depthStencilAttachment.view = depthTexture.createView();
     },
+    resizeShadowMap: shadowMap.resize,
   };
 };

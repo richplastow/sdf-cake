@@ -7,8 +7,9 @@
 
 /** The rendering engines, as Help's radios and `data-engine` name them. */
 export const ENGINES = ["webgl", "webgpu"];
-/** The engine a page starts in when its query string names none. */
-export const DEFAULT_ENGINE = "webgl";
+/** The engine a page starts in when its query string names none, where the
+ * browser supports it. */
+export const DEFAULT_ENGINE = "webgpu";
 /** The WebGPU engine's views, as `data-view` names them: the cake turned into
  * triangles, or its field marched for every pixel. */
 export const VIEWS = ["mesh", "march"];

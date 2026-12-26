@@ -2,10 +2,11 @@
  * @fileoverview
  * Auto: the controller that holds the highest levels of the shadows, the
  * occlusion, the reflections and the resolution that keep about 30 frames a
- * second, by lowering and raising them one notch at a time. Pure: it imports
- * only the two other pure modules, touches no renderer and, once its first
- * step has seeded the history, allocates nothing per step, so Node can run
- * it.
+ * second, by lowering and raising them one notch at a time, while the WebGL
+ * engine draws. Its measuring and judging of frames are shared with
+ * auto-detail.js, the WebGPU engine's own controller. Pure: it imports only
+ * the two other pure modules, touches no renderer and, once its first step
+ * has seeded the history, allocates nothing per step, so Node can run it.
  */
 
 import { RESOLUTION_LEVELS, TERM_LEVELS } from "./quality.js";
@@ -76,25 +77,7 @@ export const createAutoState = ({
   levels[OCCLUSION] = TERM_LEVELS.indexOf(occlusion);
   levels[SHADOWS] = TERM_LEVELS.indexOf(shadows);
   levels[RESOLUTION] = RESOLUTION_LEVELS.indexOf(resolution);
-  return {
-    // The lowerings not yet undone, oldest first: each one's lever, and the
-    // level it went down from.
-    historyFrom: new Uint8Array(MAX_LOWERINGS),
-    historyLength: 0,
-    historyLevers: new Uint8Array(MAX_LOWERINGS),
-    isSeeded: false,
-    isTrialUndo: false,
-    levels,
-    nextPauseSeconds: FIRST_RAISE_PAUSE_SECONDS, // for the next failed raise
-    pauseSeconds: 0, // how much longer raising is paused
-    raisePromptSeconds: 0, // the window's mean that the latest raise followed
-    settleSeconds: SETTLE_SECONDS, // how much longer frames are ignored
-    trialFrom: 0, // the level the raise on trial went up from
-    trialLever: NO_LEVER, // the lever a raise is on trial for
-    windowFrames: 0,
-    windowLongestSeconds: 0,
-    windowSeconds: 0,
-  };
+  return { ...createControllerState(levels, MAX_LOWERINGS), isSeeded: false };
 };
 
 /** #### Gives the levels Auto has reached
@@ -123,15 +106,9 @@ export const settleAuto = (state) => {
 };
 
 /** #### Steps Auto by one frame, in place
- * - Counts the pause on raising down, and ignores the frame while settling.
- * - Else adds the frame to the window. A window of `MIN_WINDOW_SECONDS` and
- *   `MIN_WINDOW_FRAMES` is judged once, on the mean of its frames but the
- *   longest, so one late frame, however long, sways nothing.
- * - A raise on trial is judged first, and reverted if frames no longer keep
- *   up. Else slow frames lower one lever, very slow ones every lever, and
+ * - Measures the frame by measureFrame(), and judges a full window's mean by
+ *   judgeMean(): slow frames lower one lever, very slow ones every lever, and
  *   frames that keep up raise the latest lowering, as a trial.
- * - A pause on raising ends early once frames take much less time than
- *   those that prompted the failed raise.
  * - A change of level starts settling and measuring afresh.
  * - Allocates nothing after its first call, which seeds the history, so it
  *   is safe on the per-frame path.
@@ -145,10 +122,112 @@ export const settleAuto = (state) => {
  */
 export const stepAuto = (ceiling, frameSeconds, isSplitSupported, state) => {
   if (!state.isSeeded) seedHistory(isSplitSupported, state);
+  const meanSeconds = measureFrame(frameSeconds, state);
+  if (meanSeconds === null) return false;
+  const isChanged = apply(
+    ceiling,
+    isSplitSupported,
+    judgeMean(meanSeconds, state),
+    state,
+  );
+  if (isChanged) settleAuto(state);
+  return isChanged;
+};
+
+/** #### Creates a controller's state, already settling
+ * - createAutoState() makes one for the WebGL engine's four levers, and
+ *   createAutoDetailState() in auto-detail.js one for WebGPU's two.
+ * @param levels The levels to start from, one a lever, as a Uint8Array of
+ *   indices into each lever's list of levels, a greater one being lower. The
+ *   state keeps it, and changes it in place.
+ * @param maxLowerings The most lowerings not yet undone, one a notch.
+ * @returns The state, for the functions below and settleAuto().
+ */
+export const createControllerState = (levels, maxLowerings) => ({
+  // The lowerings not yet undone, oldest first: each one's lever, and the
+  // level it went down from.
+  historyFrom: new Uint8Array(maxLowerings),
+  historyLength: 0,
+  historyLevers: new Uint8Array(maxLowerings),
+  isTrialUndo: false,
+  levels,
+  nextPauseSeconds: FIRST_RAISE_PAUSE_SECONDS, // for the next failed raise
+  pauseSeconds: 0, // how much longer raising is paused
+  raisePromptSeconds: 0, // the window's mean that the latest raise followed
+  settleSeconds: SETTLE_SECONDS, // how much longer frames are ignored
+  trialFrom: 0, // the level the raise on trial went up from
+  trialLever: NO_LEVER, // the lever a raise is on trial for
+  windowFrames: 0,
+  windowLongestSeconds: 0,
+  windowSeconds: 0,
+});
+
+/** #### Judges a window's mean frame time, and says what to do
+ * - A raise on trial is judged first, and put back here if frames no longer
+ *   keep up. One that passes may be followed by the next at once.
+ * - A pause on raising ends early once frames take much less time than those
+ *   that prompted the failed raise.
+ * - Allocates nothing.
+ * @param meanSeconds The mean, in seconds, from measureFrame().
+ * @param state The state, from createControllerState().
+ * @returns `"reverted"`, a level having changed; what the caller is to do,
+ *   `"lowerAll"`, `"lowerOne"` or `"raise"`; or `null`, for nothing.
+ */
+export const judgeMean = (meanSeconds, state) => {
+  if (state.trialLever !== NO_LEVER) {
+    if (meanSeconds > KEEP_FRAME_SECONDS) {
+      revertTrial(state);
+      return "reverted";
+    }
+    state.nextPauseSeconds = FIRST_RAISE_PAUSE_SECONDS;
+    state.trialLever = NO_LEVER;
+  }
+  if (
+    state.pauseSeconds > 0 &&
+    meanSeconds <= RECOVERY_FACTOR * state.raisePromptSeconds
+  ) {
+    state.pauseSeconds = 0;
+    state.nextPauseSeconds = FIRST_RAISE_PAUSE_SECONDS;
+  }
+  if (meanSeconds > URGENT_FRAME_SECONDS) return "lowerAll";
+  if (meanSeconds > SLOW_FRAME_SECONDS) return "lowerOne";
+  if (meanSeconds > KEEP_FRAME_SECONDS || state.pauseSeconds > 0) return null;
+  state.raisePromptSeconds = meanSeconds;
+  return "raise";
+};
+
+/** #### Gives the level the resolution goes down to
+ * - A level that draws at the same scale is passed over. Allocates nothing.
+ * @param ceiling The greatest render scale, in pixels per reference CSS
+ *   pixel.
+ * @param isThirdAllowed Whether it may take its last level, `third`.
+ * @param level Its level now, as an index into `RESOLUTION_LEVELS`.
+ * @returns The level, as an index, or `null` if it cannot go down.
+ */
+export const lowerResolutionLevelOf = (ceiling, isThirdAllowed, level) => {
+  const scale = renderScaleOf(ceiling, RESOLUTION_LEVELS[level]);
+  for (let next = level + 1; next < RESOLUTION_LEVELS.length; next++) {
+    if (next === RESOLUTION_THIRD && !isThirdAllowed) return null;
+    if (renderScaleOf(ceiling, RESOLUTION_LEVELS[next]) < scale) return next;
+  }
+  return null;
+};
+
+/** #### Measures one frame, in place
+ * - Counts the pause on raising down, and ignores the frame while settling.
+ * - Else adds the frame to the window. A window of `MIN_WINDOW_SECONDS` and
+ *   `MIN_WINDOW_FRAMES` is judged once, on the mean of its frames but the
+ *   longest, so one late frame, however long, sways nothing.
+ * - Allocates nothing.
+ * @param frameSeconds The time since the last frame, in seconds.
+ * @param state The state, from createControllerState().
+ * @returns The mean to judge, in seconds, or `null` while there is none.
+ */
+export const measureFrame = (frameSeconds, state) => {
   state.pauseSeconds = Math.max(state.pauseSeconds - frameSeconds, 0);
   if (state.settleSeconds > 0) {
     state.settleSeconds -= frameSeconds;
-    return false;
+    return null;
   }
 
   state.windowFrames++;
@@ -161,15 +240,74 @@ export const stepAuto = (ceiling, frameSeconds, isSplitSupported, state) => {
     state.windowFrames < MIN_WINDOW_FRAMES ||
     state.windowSeconds < MIN_WINDOW_SECONDS
   ) {
-    return false;
+    return null;
   }
   const meanSeconds =
     (state.windowSeconds - state.windowLongestSeconds) /
     (state.windowFrames - 1);
   clearWindow(state);
-  const isChanged = judge(ceiling, isSplitSupported, meanSeconds, state);
-  if (isChanged) settleAuto(state);
-  return isChanged;
+  return meanSeconds;
+};
+
+/** #### Raises a level as a trial, which judgeMean() then judges
+ * - Undoes the latest lowering, or with none left, takes the resolution from
+ *   `full` to `max` where that draws more pixels. Allocates nothing.
+ * @param ceiling The greatest render scale, in pixels per reference CSS
+ *   pixel.
+ * @param resolutionLever The resolution's index into the state's `levels`.
+ * @param state The state, from createControllerState().
+ * @returns Whether a level rose.
+ */
+export const raiseLevel = (ceiling, resolutionLever, state) => {
+  const { levels } = state;
+  if (state.historyLength > 0) {
+    const index = --state.historyLength;
+    const lever = state.historyLevers[index];
+    state.isTrialUndo = true;
+    state.trialFrom = levels[lever];
+    state.trialLever = lever;
+    levels[lever] = state.historyFrom[index];
+    return true;
+  }
+  const level = levels[resolutionLever];
+  if (
+    level !== RESOLUTION_FULL ||
+    renderScaleOf(ceiling, "max") <= renderScaleOf(ceiling, "full")
+  ) {
+    return false;
+  }
+  state.isTrialUndo = false;
+  state.trialFrom = level;
+  state.trialLever = resolutionLever;
+  levels[resolutionLever] = RESOLUTION_LEVELS.indexOf("max");
+  return true;
+};
+
+/** #### Notes a lowering, and takes its lever down to the level
+ * - Allocates nothing.
+ * @param lever The lever, as an index into the state's `levels`.
+ * @param level The level it goes down to, as an index into its list.
+ * @param state The state, from createControllerState().
+ */
+export const recordLowering = (lever, level, state) => {
+  state.historyFrom[state.historyLength] = state.levels[lever];
+  state.historyLevers[state.historyLength] = lever;
+  state.historyLength++;
+  state.levels[lever] = level;
+};
+
+// Does what judgeMean() said. Returns whether a level changed.
+const apply = (ceiling, isSplitSupported, verdict, state) => {
+  switch (verdict) {
+    case "lowerAll":
+      return lowerRound(ceiling, isSplitSupported, state);
+    case "lowerOne":
+      return lowerOne(ceiling, isSplitSupported, state);
+    case "raise":
+      return raiseLevel(ceiling, RESOLUTION, state);
+    default:
+      return verdict === "reverted";
+  }
 };
 
 // Says whether the three terms are off, which lets the resolution take its
@@ -184,37 +322,6 @@ const clearWindow = (state) => {
   state.windowFrames = 0;
   state.windowLongestSeconds = 0;
   state.windowSeconds = 0;
-};
-
-// Judges a window's mean frame time, in seconds: first any raise on trial,
-// then whether a pause on raising has outlived its cause, then whether to
-// lower or raise. A raise that passes its trial may be
-// followed by the next at once. Returns whether a level changed.
-const judge = (ceiling, isSplitSupported, meanSeconds, state) => {
-  if (state.trialLever !== NO_LEVER) {
-    if (meanSeconds > KEEP_FRAME_SECONDS) {
-      revertTrial(state);
-      return true;
-    }
-    state.nextPauseSeconds = FIRST_RAISE_PAUSE_SECONDS;
-    state.trialLever = NO_LEVER;
-  }
-  if (
-    state.pauseSeconds > 0 &&
-    meanSeconds <= RECOVERY_FACTOR * state.raisePromptSeconds
-  ) {
-    state.pauseSeconds = 0;
-    state.nextPauseSeconds = FIRST_RAISE_PAUSE_SECONDS;
-  }
-  if (meanSeconds > URGENT_FRAME_SECONDS) {
-    return lowerRound(ceiling, isSplitSupported, state);
-  }
-  if (meanSeconds > SLOW_FRAME_SECONDS) {
-    return lowerOne(ceiling, isSplitSupported, state);
-  }
-  if (meanSeconds > KEEP_FRAME_SECONDS || state.pauseSeconds > 0) return false;
-  state.raisePromptSeconds = meanSeconds;
-  return raise(ceiling, state);
 };
 
 // Lowers the next lever, after that of the latest lowering, that can go
@@ -241,12 +348,11 @@ const lower = (ceiling, isSplitSupported, isThirdAllowed, lever, state) => {
     state.levels[lever],
   );
   if (level === null) return false;
-  record(lever, level, state);
+  recordLowering(lever, level, state);
   return true;
 };
 
-// Gives the level a lever goes down to, or `null` if it cannot go down. A
-// resolution level that draws at the same scale is passed over.
+// Gives the level a lever goes down to, or `null` if it cannot go down.
 const lowerLevelOf = (
   ceiling,
   isSplitSupported,
@@ -254,16 +360,11 @@ const lowerLevelOf = (
   lever,
   level,
 ) => {
-  if (lever !== RESOLUTION) {
-    if (level === TERM_OFF) return null;
-    return isSplitSupported ? level + 1 : TERM_OFF;
+  if (lever === RESOLUTION) {
+    return lowerResolutionLevelOf(ceiling, isThirdAllowed, level);
   }
-  const scale = renderScaleOf(ceiling, RESOLUTION_LEVELS[level]);
-  for (let next = level + 1; next < RESOLUTION_LEVELS.length; next++) {
-    if (next === RESOLUTION_THIRD && !isThirdAllowed) return null;
-    if (renderScaleOf(ceiling, RESOLUTION_LEVELS[next]) < scale) return next;
-  }
-  return null;
+  if (level === TERM_OFF) return null;
+  return isSplitSupported ? level + 1 : TERM_OFF;
 };
 
 // Lowers every lever that can go down, a notch each, in the round's order.
@@ -292,42 +393,6 @@ const nextLeverOf = (ceiling, { historyLength, historyLevers, levels }) => {
   }
   const scale = renderScaleOf(ceiling, RESOLUTION_LEVELS[levels[RESOLUTION]]);
   return scale > renderScaleOf(ceiling, "full") ? RESOLUTION : REFLECTIONS;
-};
-
-// Raises a level as a trial: undoes the latest lowering, or with none left,
-// takes the resolution from `full` to `max` where that draws more pixels.
-// Returns whether a level rose.
-const raise = (ceiling, state) => {
-  const { levels } = state;
-  if (state.historyLength > 0) {
-    const index = --state.historyLength;
-    const lever = state.historyLevers[index];
-    state.isTrialUndo = true;
-    state.trialFrom = levels[lever];
-    state.trialLever = lever;
-    levels[lever] = state.historyFrom[index];
-    return true;
-  }
-  const level = levels[RESOLUTION];
-  if (
-    level !== RESOLUTION_FULL ||
-    renderScaleOf(ceiling, "max") <= renderScaleOf(ceiling, "full")
-  ) {
-    return false;
-  }
-  state.isTrialUndo = false;
-  state.trialFrom = level;
-  state.trialLever = RESOLUTION;
-  levels[RESOLUTION] = RESOLUTION_LEVELS.indexOf("max");
-  return true;
-};
-
-// Notes a lowering, and takes its lever down to the level.
-const record = (lever, level, state) => {
-  state.historyFrom[state.historyLength] = state.levels[lever];
-  state.historyLevers[state.historyLength] = lever;
-  state.historyLength++;
-  state.levels[lever] = level;
 };
 
 // Puts a failed raise back, and pauses raising, for twice as long at the
@@ -363,7 +428,8 @@ const seedHistory = (isSplitSupported, state) => {
   ) {
     if (isShort(lever)) {
       const isOneNotch = lever === RESOLUTION || isSplitSupported;
-      record(lever, isOneNotch ? levels[lever] + 1 : targets[lever], state);
+      const level = isOneNotch ? levels[lever] + 1 : targets[lever];
+      recordLowering(lever, level, state);
     }
     lever = (lever + 1) % LEVER_COUNT;
   }

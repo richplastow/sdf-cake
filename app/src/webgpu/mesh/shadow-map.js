@@ -10,7 +10,6 @@ import { indexCountOf, isSheet, VERTEX_BYTES } from "./faces.js";
 
 const FAR_DEPTH = 1; // the depth farthest from the light
 const SHADOW_FORMAT = "depth32float";
-const SHADOW_MAP_SIZE = 1024; // texels along each side
 // The least radius of the sphere the map is fitted to, in metres, so a page
 // with no cake never divides by zero.
 const SHADOW_MIN_RADIUS_METERS = 0.001;
@@ -29,10 +28,14 @@ const SHADOW_MIN_RADIUS_METERS = 0.001;
  * @param instances The decorations, from createInstances().
  * @param meshes The meshes, from createMeshes().
  * @param module The mesh view's shader module, which holds the entry points.
- * @returns `draw`, which takes a GPUCommandEncoder and encodes the pass; and
+ * @param size The map's size, in texels along each side.
+ * @returns `draw`, which takes a GPUCommandEncoder and encodes the pass;
  *   `mapBindGroup` and `mapBindGroupLayout`, the map and its sampler as a
- *   colour pipeline reads them, at group 1. The shadow pass must not set that
- *   group: a texture bound in a pass counts as read there.
+ *   colour pipeline reads them, at group 1, the first replaced by `resize`,
+ *   so it is to be read afresh for each draw; and `resize`, which takes a new
+ *   size, and must not be called between encoding a frame and submitting it.
+ *   The shadow pass must not set group 1: a texture bound in a pass counts as
+ *   read there.
  */
 export const createShadowMap = async ({
   bindGroup,
@@ -41,6 +44,7 @@ export const createShadowMap = async ({
   instances,
   meshes,
   module,
+  size,
 }) => {
   const layout = device.createPipelineLayout({
     bindGroupLayouts: [bindGroupLayout],
@@ -82,15 +86,6 @@ export const createShadowMap = async ({
     wick: await createPipeline("instanceCutMain", "wickShadowMain"),
   };
 
-  const view = device
-    .createTexture({
-      format: SHADOW_FORMAT,
-      label: "key shadow map",
-      size: [SHADOW_MAP_SIZE, SHADOW_MAP_SIZE],
-      usage:
-        GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING,
-    })
-    .createView();
   const mapBindGroupLayout = device.createBindGroupLayout({
     entries: [
       {
@@ -112,28 +107,23 @@ export const createShadowMap = async ({
     magFilter: "linear",
     minFilter: "linear",
   });
-  const mapBindGroup = device.createBindGroup({
-    entries: [
-      { binding: 0, resource: view },
-      { binding: 1, resource: sampler },
-    ],
-    label: "key shadow map",
-    layout: mapBindGroupLayout,
-  });
 
-  // Made once, so a draw allocates none.
+  // Made once, with the map's view replaced as its size changes, so a draw
+  // allocates none.
+  const depthStencilAttachment = {
+    depthClearValue: FAR_DEPTH,
+    depthLoadOp: "clear",
+    depthStoreOp: "store",
+    view: null,
+  };
   const passDescriptor = {
     colorAttachments: [],
-    depthStencilAttachment: {
-      depthClearValue: FAR_DEPTH,
-      depthLoadOp: "clear",
-      depthStoreOp: "store",
-      view,
-    },
+    depthStencilAttachment,
     label: "key shadow map",
   };
+  let texture = null;
 
-  return {
+  const shadowMap = {
     draw: (encoder) => {
       const pass = encoder.beginRenderPass(passDescriptor);
       pass.setBindGroup(0, bindGroup);
@@ -141,9 +131,32 @@ export const createShadowMap = async ({
       instances.draw(pass, instancePipelines);
       pass.end();
     },
-    mapBindGroup,
+    mapBindGroup: null,
     mapBindGroupLayout,
+    resize: (newSize) => {
+      if (texture?.width === newSize) return;
+      texture?.destroy();
+      texture = device.createTexture({
+        format: SHADOW_FORMAT,
+        label: "key shadow map",
+        size: [newSize, newSize],
+        usage:
+          GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING,
+      });
+      const view = texture.createView();
+      depthStencilAttachment.view = view;
+      shadowMap.mapBindGroup = device.createBindGroup({
+        entries: [
+          { binding: 0, resource: view },
+          { binding: 1, resource: sampler },
+        ],
+        label: "key shadow map",
+        layout: mapBindGroupLayout,
+      });
+    },
   };
+  shadowMap.resize(size);
+  return shadowMap;
 };
 
 /** #### Encodes the draw of every mesh that is drawn this frame

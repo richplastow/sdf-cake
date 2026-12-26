@@ -1,19 +1,21 @@
 /**
  * @fileoverview
  * The WebGPU renderer, the entry of its own chunk, which src/main.js imports
- * only when the engine is first switched to it: it draws the same scene as
- * the WebGL renderer, from the same camera, lights and cake uniforms, on a
- * canvas of its own, by one of two views: the cake's field as triangles, or
- * marched for every pixel.
+ * when the engine is first wanted, at the start where the browser supports it
+ * and the query string does not ask for WebGL: it draws the same scene as the
+ * WebGL renderer, from the same camera, lights and cake uniforms, on a canvas
+ * of its own, by one of two views: the cake's field as triangles, at one of
+ * four levels of detail, or marched for every pixel.
  */
 
 import { Matrix4 } from "three";
 import { createCakeUniforms } from "../sdf/cake.js";
 import { createDevice } from "./device.js";
 import { createMarchPass } from "./march/pass.js";
+import { detailSettingsOf } from "./mesh/detail.js";
 import { scatterHalfCellsOf } from "./mesh/faces.js";
 import { createInstances, traceShapes } from "./mesh/instances.js";
-import { createMesher, createMeshes } from "./mesh/mesher.js";
+import { createMesher, createMeshes, resizeMeshes } from "./mesh/mesher.js";
 import { createMeshPass } from "./mesh/pass.js";
 import { writeKeyShadowMatrix } from "./mesh/shadow-map.js";
 import {
@@ -49,6 +51,8 @@ const NO_COUNTS = { remeshCount: 0, triangleCount: 0 };
  *   be made.
  * @param camera The PerspectiveCamera, a descendant of `scene`.
  * @param canvas The canvas to draw to.
+ * @param detail The mesh view's level of detail to start at, as
+ *   `DETAIL_LEVELS` in src/scene/quality.js names them.
  * @param lights The `back`, `fill`, `key`, `plate` and `plateFill` lights,
  *   from createLights().
  * @param onDeviceLost Called with the browser's message when the device is
@@ -59,13 +63,18 @@ const NO_COUNTS = { remeshCount: 0, triangleCount: 0 };
  * @returns `counts`, kept up to date by each draw: `remeshCount`, how many
  *   times the cake has been meshed, and `triangleCount`, how many triangles
  *   its meshes hold; `dispose`, which frees all it made; `draw`, which draws
- *   one frame; and `resize`, which takes the canvas's width and height, in
- *   CSS pixels, and the pixel ratio to draw at, sizes the canvas, and must be
- *   called before the first draw.
+ *   one frame; `resize`, which takes the canvas's width and height, in CSS
+ *   pixels, and the pixel ratio to draw at, sizes the canvas, and must be
+ *   called before the first draw; and `setDetail`, which takes the mesh
+ *   view's level of detail for the draws that follow. `setDetail` allocates
+ *   nothing where the level is the one drawn, and does nothing in the march
+ *   view; a new level frees the meshes and has the next draw trace the cake
+ *   again.
  */
 export const createWebgpuRenderer = async ({
   camera,
   canvas,
+  detail,
   lights,
   onDeviceLost,
   scene,
@@ -125,17 +134,19 @@ export const createWebgpuRenderer = async ({
     layout: bindGroupLayout,
   });
   const frameValues = createFrameValues(camera, uniforms);
+  writeDetailFlags(detailSettingsOf(detail), frameValues);
 
   // The view's pass, and the mesher, which the march view has none of.
   const passOptions = { bindGroup, bindGroupLayout, device, format };
   let mesher = null;
+  let meshes = null;
   let pass;
   try {
     if (view === "march") {
       pass = await createMarchPass(passOptions);
     } else {
       const instances = createInstances({ device, frameValues, uniforms });
-      const meshes = createMeshes(device);
+      meshes = createMeshes(device, detail);
       // In turn, not side by side, as createMeshPass() explains.
       mesher = await createMesher({
         cakeLayout,
@@ -145,7 +156,12 @@ export const createWebgpuRenderer = async ({
         uniformBuffer,
       });
       await traceShapes(device, instances);
-      pass = await createMeshPass({ ...passOptions, instances, meshes });
+      pass = await createMeshPass({
+        ...passOptions,
+        instances,
+        meshes,
+        shadowMapSize: detailSettingsOf(detail).shadowMapSize,
+      });
     }
   } catch (error) {
     dispose();
@@ -153,6 +169,7 @@ export const createWebgpuRenderer = async ({
   }
 
   const commandBuffers = [null]; // submitted each frame, its entry replaced
+  let drawnDetail = detail;
 
   return {
     counts: mesher === null ? NO_COUNTS : mesher.counts,
@@ -187,13 +204,22 @@ export const createWebgpuRenderer = async ({
       canvas.height = Math.max(Math.floor(height * pixelRatio), 1);
       pass.resize?.(canvas.width, canvas.height);
     },
+    setDetail: (level) => {
+      if (level === drawnDetail || mesher === null) return;
+      drawnDetail = level;
+      const settings = detailSettingsOf(level);
+      resizeMeshes(device, level, meshes);
+      mesher.rebind();
+      pass.resizeShadowMap(settings.shadowMapSize);
+      writeDetailFlags(settings, frameValues);
+    },
   };
 };
 
 // Gives the values of FRAME_UNIFORM_TABLE, made once. The camera's matrices
 // and the material's uniforms are held by reference, so they are read live;
 // the flat arrays, the view projection matrix and the scatter's count of
-// cells are written each frame.
+// cells are written each frame, and the detail's two flags when it changes.
 const createFrameValues = (camera, uniforms) => ({
   cameraProjectionMatrixInverse: { value: camera.projectionMatrixInverse },
   cameraWorldMatrix: { value: camera.matrixWorld },
@@ -201,11 +227,13 @@ const createFrameValues = (camera, uniforms) => ({
   directionalLightColors: { value: new Float32Array(16) },
   directionalLightDirections: { value: new Float32Array(16) },
   drawingBufferSize: { value: new Float32Array(2) },
+  fieldNormals: { value: 0 },
   grazingDim: uniforms.grazingDim,
   hemisphereDirection: { value: new Float32Array(3) },
   hemisphereGroundColor: { value: new Float32Array(3) },
   hemisphereSkyColor: { value: new Float32Array(3) },
   keyShadowMatrix: { value: new Float32Array(16) },
+  relief: { value: 0 },
   scatterHalfCells: { value: 0 },
   sheenTint: uniforms.sheenTint,
   viewProjectionMatrix: { value: new Matrix4() },
@@ -222,6 +250,13 @@ const reportTableDrift = () => {
   console.error(
     `CAKE_UNIFORM_TABLE lacks [${missing}] and wrongly has [${unknown}]`,
   );
+};
+
+// Writes the flags the mesh view's shader reads of a level of detail, from
+// detailSettingsOf().
+const writeDetailFlags = ({ fieldNormals, relief }, frameValues) => {
+  frameValues.fieldNormals.value = fieldNormals ? 1 : 0;
+  frameValues.relief.value = relief ? 1 : 0;
 };
 
 // Writes a light's colour times its intensity, in linear space.

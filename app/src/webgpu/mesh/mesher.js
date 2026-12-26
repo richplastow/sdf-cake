@@ -33,6 +33,7 @@ import {
   structWgslOf,
   uniformsWgsl,
 } from "../uniforms.js";
+import { gridOf } from "./detail.js";
 import {
   FACES,
   GLAZE_MIN_TRANSLUCENCY,
@@ -453,27 +454,35 @@ ${structWgslOf("FaceUniforms", FACE_UNIFORM_TABLE)}
 
 /** #### Creates every face's mesh, its buffers empty
  * @param device The device, from createDevice().
- * @returns One mesh for each of `FACES`, in its order: its `face`, its
- *   `indexBuffer` and `vertexBuffer`, and `isDrawn` and `isGlazed`, which
- *   the mesher sets each frame: whether the mesh is drawn, and whether the
- *   topping is a glaze shell.
+ * @param level The level of detail, as detailSettingsOf() in detail.js takes
+ *   it.
+ * @returns One mesh for each of `FACES`, in its order: its `face`, with the
+ *   level's grid, its `indexBuffer` and `vertexBuffer`, and `isDrawn` and
+ *   `isGlazed`, which the mesher sets each frame: whether the mesh is drawn,
+ *   and whether the topping is a glaze shell.
  */
-export const createMeshes = (device) =>
+export const createMeshes = (device, level) =>
   FACES.map((face) => ({
-    face,
-    indexBuffer: device.createBuffer({
-      label: `${face.name} indices`,
-      size: indexBytesOf(face),
-      usage: GPUBufferUsage.INDEX | GPUBufferUsage.STORAGE,
-    }),
+    ...createGrid(device, face, level),
     isDrawn: false,
     isGlazed: false,
-    vertexBuffer: device.createBuffer({
-      label: `${face.name} vertices`,
-      size: vertexBytesOf(face),
-      usage: GPUBufferUsage.STORAGE | GPUBufferUsage.VERTEX,
-    }),
   }));
+
+/** #### Gives every mesh the grid of a level of detail, its buffers empty
+ * - Changes the meshes in place, as the passes hold them, and frees the
+ *   buffers they had, so the mesher's rebind() must follow, before anything
+ *   more is encoded.
+ * @param device The device, from createDevice().
+ * @param level The level of detail, as createMeshes() takes it.
+ * @param meshes The meshes, from createMeshes().
+ */
+export const resizeMeshes = (device, level, meshes) => {
+  meshes.forEach((mesh, index) => {
+    mesh.indexBuffer.destroy();
+    mesh.vertexBuffer.destroy();
+    Object.assign(mesh, createGrid(device, FACES[index], level));
+  });
+};
 
 /** #### Creates the mesher, once its pipelines have compiled
  * - The stack is traced uncut, from a copy of the cake's uniforms with
@@ -487,7 +496,9 @@ export const createMeshes = (device) =>
  * @param uniformBuffer The buffer that holds the live `cake` struct.
  * @returns `counts`, kept up to date: `remeshCount`, how many times the
  *   faces have been traced, and `triangleCount`, how many triangles are
- *   drawn, dropped ones included; and `update`, which takes a
+ *   drawn, dropped ones included; `rebind`, which takes up the grids and the
+ *   buffers resizeMeshes() has given the meshes, and has the next update
+ *   trace every face afresh; and `update`, which takes a
  *   GPUCommandEncoder, the packed cake uniforms as a Float32Array and an
  *   Int32Array, and the values they were packed from, says which meshes are
  *   drawn this frame, and encodes the work of any that are due.
@@ -540,9 +551,28 @@ export const createMesher = async ({
     });
   const liveCake = createCakeBindGroup(uniformBuffer, cakeOffset);
   const uncutCake = createCakeBindGroup(uncutBuffer, 0);
-  const faceBindGroups = meshes.map((mesh) =>
-    createFaceBindGroup(device, faceBindGroupLayout, mesh),
+  // Each face's uniform buffer is made once, and written again when its grid
+  // changes; its bind group is made afresh, as its mesh's buffers are new.
+  const faceLayout = layoutOf(FACE_UNIFORM_TABLE);
+  const faceBuffers = meshes.map(({ face }) =>
+    device.createBuffer({
+      label: `${face.name} uniforms`,
+      size: faceLayout.size,
+      usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.UNIFORM,
+    }),
   );
+  const bindFace = (mesh, index) => {
+    const faceBuffer = faceBuffers[index];
+    device.queue.writeBuffer(faceBuffer, 0, packFace(mesh.face, faceLayout));
+    return device.createBindGroup({
+      entries: [faceBuffer, mesh.vertexBuffer, mesh.indexBuffer].map(
+        (buffer, binding) => ({ binding, resource: { buffer } }),
+      ),
+      label: mesh.face.name,
+      layout: faceBindGroupLayout,
+    });
+  };
+  let faceBindGroups = meshes.map(bindFace);
 
   const cutTypes = componentTypesOf(cakeLayout, CUT_UNIFORMS);
   const shapeTypes = componentTypesOf(
@@ -561,7 +591,7 @@ export const createMesher = async ({
   const tracedInts = new Int32Array(tracedFloats.buffer);
   const placedFloats = new Float32Array(tracedFloats.length);
   const placedInts = new Int32Array(placedFloats.buffer);
-  let hasStarted = false;
+  let hasStarted = false; // whether the faces' buffers have been traced
   let wasGlazed = false; // as the faces were last traced
   const counts = { remeshCount: 0, triangleCount: 0 };
 
@@ -598,6 +628,10 @@ export const createMesher = async ({
 
   return {
     counts,
+    rebind: () => {
+      faceBindGroups = meshes.map(bindFace);
+      hasStarted = false;
+    },
     update: (encoder, floats, ints, values) => {
       counts.triangleCount = 0;
       let hasPart = false;
@@ -655,13 +689,30 @@ export const createMesher = async ({
   };
 };
 
-// Makes a face's uniform buffer, filled once, and the bind group that holds
-// it and the mesh's buffers.
-const createFaceBindGroup = (device, layout, mesh) => {
-  const { face, indexBuffer, vertexBuffer } = mesh;
-  const faceLayout = layoutOf(FACE_UNIFORM_TABLE);
-  const packed = new ArrayBuffer(faceLayout.size);
-  packUniforms(new Float32Array(packed), new Int32Array(packed), faceLayout, {
+// Makes what of a face's mesh depends on the level of detail: the face, with
+// the level's grid, and its two buffers.
+const createGrid = (device, unscaledFace, level) => {
+  const face = { ...unscaledFace, ...gridOf(unscaledFace, level) };
+  return {
+    face,
+    indexBuffer: device.createBuffer({
+      label: `${face.name} indices`,
+      size: indexBytesOf(face),
+      usage: GPUBufferUsage.INDEX | GPUBufferUsage.STORAGE,
+    }),
+    vertexBuffer: device.createBuffer({
+      label: `${face.name} vertices`,
+      size: vertexBytesOf(face),
+      usage: GPUBufferUsage.STORAGE | GPUBufferUsage.VERTEX,
+    }),
+  };
+};
+
+// Packs a face's uniforms into a new ArrayBuffer, at the offsets of the
+// layout of FACE_UNIFORM_TABLE.
+const packFace = (face, layout) => {
+  const packed = new ArrayBuffer(layout.size);
+  packUniforms(new Float32Array(packed), new Int32Array(packed), layout, {
     columns: { value: face.columns },
     isGlaze: { value: face.isGlaze ? 1 : 0 },
     isPlate: { value: face.part === "plate" ? 1 : 0 },
@@ -669,19 +720,7 @@ const createFaceBindGroup = (device, layout, mesh) => {
     rows: { value: face.rows },
     wedgeSide: { value: face.wedgeSide ?? 0 },
   });
-  const uniformBuffer = device.createBuffer({
-    label: `${face.name} uniforms`,
-    size: faceLayout.size,
-    usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.UNIFORM,
-  });
-  device.queue.writeBuffer(uniformBuffer, 0, packed);
-  return device.createBindGroup({
-    entries: [uniformBuffer, vertexBuffer, indexBuffer].map(
-      (buffer, binding) => ({ binding, resource: { buffer } }),
-    ),
-    label: face.name,
-    layout,
-  });
+  return packed;
 };
 
 // The radius of the cylinder that bounds a face's part, in metres, 0 for a
