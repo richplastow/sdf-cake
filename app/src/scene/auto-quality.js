@@ -20,9 +20,7 @@ const MAX_RAISE_PAUSE_SECONDS = 16;
 // stands, in seconds: 29 fps, not 30, as a browser that caps the page at 30
 // fps gives 1/30 s with jitter either side.
 const KEEP_FRAME_SECONDS = 1 / 29;
-// The least frames, and the least time in seconds, that a window holds
-// before it is judged. Its longest frame is left out, so it needs two.
-const MIN_WINDOW_FRAMES = 2;
+// The least time that a window of frames holds, in seconds.
 const MIN_WINDOW_SECONDS = 0.25;
 // A pause on raising ends early once a window's mean is at most this share
 // of the mean that prompted the failed raise, unitless: so large a fall says
@@ -106,7 +104,7 @@ export const settleAuto = (state) => {
 };
 
 /** #### Steps Auto by one frame, in place
- * - Measures the frame by measureFrame(), and judges a full window's mean by
+ * - Measures the frame by measureFrame(), and judges the mean it gives by
  *   judgeMean(): slow frames lower one lever, very slow ones every lever, and
  *   frames that keep up raise the latest lowering, as a trial.
  * - A change of level starts settling and measuring afresh.
@@ -153,16 +151,16 @@ export const createControllerState = (levels, maxLowerings) => ({
   levels,
   nextPauseSeconds: FIRST_RAISE_PAUSE_SECONDS, // for the next failed raise
   pauseSeconds: 0, // how much longer raising is paused
-  raisePromptSeconds: 0, // the window's mean that the latest raise followed
+  previousMeanSeconds: 0, // the last window's mean, 0 with none since a settle
+  raisePromptSeconds: 0, // the mean that the latest raise followed
   settleSeconds: SETTLE_SECONDS, // how much longer frames are ignored
   trialFrom: 0, // the level the raise on trial went up from
   trialLever: NO_LEVER, // the lever a raise is on trial for
   windowFrames: 0,
-  windowLongestSeconds: 0,
   windowSeconds: 0,
 });
 
-/** #### Judges a window's mean frame time, and says what to do
+/** #### Judges a mean frame time, and says what to do
  * - A raise on trial is judged first, and put back here if frames no longer
  *   keep up. One that passes may be followed by the next at once.
  * - A pause on raising ends early once frames take much less time than those
@@ -215,9 +213,12 @@ export const lowerResolutionLevelOf = (ceiling, isThirdAllowed, level) => {
 
 /** #### Measures one frame, in place
  * - Counts the pause on raising down, and ignores the frame while settling.
- * - Else adds the frame to the window. A window of `MIN_WINDOW_SECONDS` and
- *   `MIN_WINDOW_FRAMES` is judged once, on the mean of its frames but the
- *   longest, so one late frame, however long, sways nothing.
+ * - Else adds the frame to the window. Each window of `MIN_WINDOW_SECONDS`
+ *   is judged beside the one before it, on the smaller of their means. One
+ *   late frame, however long, falls in one window alone, so sways nothing.
+ * - A mean counts every frame of its window. A busy GPU can hand frames over
+ *   in bursts, two short and then one long, and a mean without the longest
+ *   would take 20 frames a second for 28.
  * - Allocates nothing.
  * @param frameSeconds The time since the last frame, in seconds.
  * @param state The state, from createControllerState().
@@ -232,21 +233,14 @@ export const measureFrame = (frameSeconds, state) => {
 
   state.windowFrames++;
   state.windowSeconds += frameSeconds;
-  state.windowLongestSeconds = Math.max(
-    state.windowLongestSeconds,
-    frameSeconds,
-  );
-  if (
-    state.windowFrames < MIN_WINDOW_FRAMES ||
-    state.windowSeconds < MIN_WINDOW_SECONDS
-  ) {
-    return null;
-  }
-  const meanSeconds =
-    (state.windowSeconds - state.windowLongestSeconds) /
-    (state.windowFrames - 1);
+  if (state.windowSeconds < MIN_WINDOW_SECONDS) return null;
+  const meanSeconds = state.windowSeconds / state.windowFrames;
+  const previousMeanSeconds = state.previousMeanSeconds;
   clearWindow(state);
-  return meanSeconds;
+  state.previousMeanSeconds = meanSeconds;
+  return previousMeanSeconds === 0
+    ? null
+    : Math.min(previousMeanSeconds, meanSeconds);
 };
 
 /** #### Raises a level as a trial, which judgeMean() then judges
@@ -317,10 +311,10 @@ const areTermsOff = ({ levels }) =>
   levels[OCCLUSION] === TERM_OFF &&
   levels[SHADOWS] === TERM_OFF;
 
-// Empties the window of frames being measured.
+// Empties the window of frames being measured, and forgets the one before.
 const clearWindow = (state) => {
+  state.previousMeanSeconds = 0;
   state.windowFrames = 0;
-  state.windowLongestSeconds = 0;
   state.windowSeconds = 0;
 };
 

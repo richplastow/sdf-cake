@@ -501,3 +501,16 @@ or a new device, starts here.
 
 - **2026-12-26T08:15:55Z** — **drafted**: 21 steps in the walk, 17 proven by
   agents, 14 not checked. Eleven plans landed, none parked.
+- **2026-12-26T09:42:15Z** — **walked in part**: the Lead Developer skimmed
+  the walk, then opened the published site on the Galaxy Z Flip4. WebGPU
+  drew (F1). F2 failed: Auto did not lower a lever, and Manual needed Detail
+  at Low and Resolution at Half for 30 frames a second. No box is ticked, as
+  the other steps were not reported one by one.
+- **2026-12-26T09:42:15Z** — **fixed, not yet seen on the phone**: Auto left
+  the longest frame out of each window's mean, so frames in bursts, as two
+  short and one long, read far faster than they were: in Node, a true 20
+  frames a second held High and Full, or climbed to Max. It now takes each
+  window's true mean, and the smaller of two in a row, so one late frame
+  still sways nothing. In `auto-quality.js`, so for both engines. That the
+  phone's frames come in bursts is inferred. The other possible cause is by
+  design: Auto holds still from 24 to 29 frames a second.
