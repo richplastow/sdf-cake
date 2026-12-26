@@ -17,19 +17,24 @@ import { connectModal, tooltipTextOf } from "./modal.js";
  *   `onOpen`, called as an open ends, each with no arguments, to hide any
  *   tooltip shown before, which a top-layer dialog would stand above;
  *   `onControlsChange`, called with whether the controls should show;
- *   `onPerformance`, called with no arguments when the Performance button
- *   activates; `onSchemeChange`, called with the colour scheme's mode,
- *   `"system"`, `"light"` or `"dark"`; `onTurntableChange`, called with
- *   whether the turntable should turn; and `tooltip`, from connectTooltip().
+ *   `onEngineChange`, called with the rendering engine chosen, `"webgl"` or
+ *   `"webgpu"`; `onPerformance`, called with no arguments when the
+ *   Performance button activates; `onSchemeChange`, called with the colour
+ *   scheme's mode, `"system"`, `"light"` or `"dark"`; `onTurntableChange`,
+ *   called with whether the turntable should turn; and `tooltip`, from
+ *   connectTooltip().
  * @returns `close`, which starts to close the modal; `isOpen`, giving
- *   whether it is open and not closing; `open`, which opens it; and
- *   `sync`, taking `controlsShown`, `schemeMode` and `turntableOn`, which
- *   checks the matching radios.
+ *   whether it is open and not closing; `open`, which opens it;
+ *   `setWebgpuAvailable`, taking whether the WebGPU engine can be chosen,
+ *   which enables or disables its radio; and `sync`, taking
+ *   `controlsShown`, `engine`, `schemeMode` and `turntableOn`, which checks
+ *   the matching radios.
  */
 export const connectHelpDialog = ({
   isTouch,
   onClose,
   onControlsChange,
+  onEngineChange,
   onOpen,
   onPerformance,
   onSchemeChange,
@@ -74,6 +79,9 @@ export const connectHelpDialog = ({
       case "controls":
         onControlsChange(target.value === "show");
         break;
+      case "renderer":
+        onEngineChange(target.value);
+        break;
       case "theme":
         onSchemeChange(target.value);
         break;
@@ -87,8 +95,12 @@ export const connectHelpDialog = ({
     close: modal.close,
     isOpen: modal.isOpen,
     open: modal.open,
-    sync: ({ controlsShown, schemeMode, turntableOn }) => {
+    setWebgpuAvailable: (isAvailable) => {
+      radios.get("renderer/webgpu").disabled = !isAvailable;
+    },
+    sync: ({ controlsShown, engine, schemeMode, turntableOn }) => {
       radios.get(`controls/${controlsShown ? "show" : "hide"}`).checked = true;
+      radios.get(`renderer/${engine}`).checked = true;
       radios.get(`theme/${schemeMode}`).checked = true;
       radios.get(`turntable/${turntableOn ? "on" : "off"}`).checked = true;
     },

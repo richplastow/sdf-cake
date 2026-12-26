@@ -25,8 +25,8 @@
  * Dark, kept in `localStorage`. The round Menu button at the top left, H and
  * ? open a modal Help and Settings dialog, which X closes, holding the same
  * three settings, the colour scheme, the turntable and the controls, as
- * toggles, then a WebGL / WebGPU toggle that nothing reads yet; the tour is
- * paused while it is open. Its Performance button swaps it for the
+ * toggles, then the rendering engine, WebGL or WebGPU, which R switches too;
+ * the tour is paused while it is open. Its Performance button swaps it for the
  * Performance popup, which is not modal, so the tour carries on and every
  * control and key still works: in Auto the app holds the highest shadows,
  * occlusion, reflections and resolution that keep about 30 frames a second,
@@ -49,6 +49,14 @@
  * `half`, `quarter`, `eighth` or `off`) and `resolution` (`max`, `full`,
  * `four-fifths`, `two-thirds`, `half` or `third`). `split=on` asks for the
  * split frame in either mode.
+ *
+ * Two renderers share the one animation loop (ADR 006), each with a canvas
+ * of its own: the WebGL one, which all of the above describes, and a WebGPU
+ * one, whose code loads only when the engine is first switched to it, by R,
+ * Help or `renderer=webgpu` in the query string, src/scene/engine.js. The
+ * loop steps everything the same way for both, but for Auto, which holds its
+ * levels while WebGPU draws, and draws each frame with one of them. Where
+ * WebGPU is missing or fails, WebGL draws on.
  */
 
 import {
@@ -110,6 +118,7 @@ import {
   saveColorSchemeMode,
   stepColorSchemeBlend,
 } from "./scene/color-scheme.js";
+import { engineOfQuery } from "./scene/engine.js";
 import { framePassesOf } from "./scene/frame-passes.js";
 import {
   createFrameTargets,
@@ -279,6 +288,7 @@ const MAX_ZOOM_LOG = Math.log(MAX_ZOOM_RATIO);
 const MIN_ZOOM_LOG = Math.log(MIN_ZOOM_RATIO);
 
 const canvas = document.querySelector("canvas.scene");
+const webgpuCanvas = document.querySelector("canvas.scene-webgpu");
 const controls = document.querySelector(".controls");
 const favicon = connectFavicon(document.querySelector("link[rel=icon]"));
 
@@ -326,6 +336,19 @@ let quality = qualityOfQuery(hasSplitFrame, location.search);
 let framePasses = framePassesOf(hasSplitFrame, quality);
 let autoState = quality.mode === "auto" ? createAutoState(quality) : null;
 const frameTargets = createFrameTargets();
+
+// The engine: the one wanted, which a query, R or a radio sets and Help
+// shows at once, and the one that drew the last frame, `null` before the
+// first, which `data-engine` on `<html>` names. They differ while the WebGPU
+// renderer is being made, so a switch never shows a blank canvas. WebGPU is
+// available until the browser proves to lack it or it fails, which is for
+// good. `webgpuRenderer` is `null` until it is ready to draw, and
+// `webgpuStart` is the promise of the one attempt ever made to make it.
+let isWebgpuAvailable = navigator.gpu !== undefined;
+let engineWanted = engineOfQuery(isWebgpuAvailable, location.search);
+let engineDrawing = null;
+let webgpuRenderer = null;
+let webgpuStart = null;
 
 // Light Mode lights the scene brighter and flatter than Dark Mode. The mode,
 // System, Light or Dark, is the one kept in `localStorage`, read here, before
@@ -1033,27 +1056,37 @@ const pixelRatioToDraw = (ratio) =>
 // The pixel ratio the renderer draws at, set by resize().
 let drawnPixelRatio;
 
-/** Fits the camera and the renderer to the canvas's size, in CSS pixels. */
+/** Fits the camera and both renderers to the canvas's size, in CSS pixels. */
 const resize = (width, height) => {
   offsetView(width, height);
   drawnPixelRatio = pixelRatioToDraw(readPixelRatio());
   renderer.setPixelRatio(drawnPixelRatio);
   // CSS sizes the canvas, so Three.js must not set its style.
   renderer.setSize(width, height, false);
+  webgpuRenderer?.resize(width, height, drawnPixelRatio);
   quad.material.uniforms.viewportAspect.value = width / height;
 };
 
 resize(canvas.clientWidth, canvas.clientHeight);
+// A new size waits for the next frame, which takes it before it draws. The
+// observer runs after a frame's draw and before its paint, and setting a
+// canvas's size clears it, so resizing here would paint a blank frame. Until
+// that frame, the CSS stretches the last picture to the new size.
+const observedSize = { width: 0, height: 0 }; // CSS pixels
+let isResizeDue = false;
 new ResizeObserver(([entry]) => {
-  resize(entry.contentRect.width, entry.contentRect.height);
+  observedSize.width = entry.contentRect.width;
+  observedSize.height = entry.contentRect.height;
+  isResizeDue = true;
 }).observe(canvas);
 
 // A drag turns the cake; with Shift held it pans the view, and with the
 // modifier held, Cmd on Apple devices and Ctrl on others, it zooms by its up
 // and down, Shift winning over the modifier. Each cancels a reset under way
 // where it is. A pinch zooms by the fingers' spread, so the cake keeps pace
-// with them, and pans by their midpoint's move.
-connectDrag(canvas, {
+// with them, and pans by their midpoint's move. Both canvases take the same
+// input, though only the one shown receives any.
+const dragHandlers = {
   onDrag: (deltaXPixels, deltaYPixels, isModified, isShifted) => {
     if (isShifted) {
       panBy(deltaXPixels, deltaYPixels);
@@ -1082,9 +1115,12 @@ connectDrag(canvas, {
   onRelease: () => {
     isHeld = false;
   },
-});
-connectZoom(canvas, zoomBy);
-canvas.addEventListener("dblclick", () => startViewReset(viewReset, view));
+};
+for (const element of [canvas, webgpuCanvas]) {
+  connectDrag(element, dragHandlers);
+  connectZoom(element, zoomBy);
+  element.addEventListener("dblclick", () => startViewReset(viewReset, view));
+}
 
 // The sliders' `input` events, from a key, a click or a drag, retarget
 // within the cake; neither walks to another cake. Only the visitor fires
@@ -1145,10 +1181,70 @@ const onQualityRadio = (name, value) => {
 const syncHelpDialog = () => {
   helpDialog.sync({
     controlsShown: controlsToggle.areControlsShown(),
+    engine: engineWanted,
     schemeMode: colorSchemeMode,
     turntableOn: isTurntableOn,
   });
 };
+/** #### Gives WebGPU up for good, and returns to WebGL
+ * - Says why once, with `console.info()`, as a browser without WebGPU is no
+ *   fault of the page, and disables the WebGPU radio.
+ * @param reason Why it cannot draw, with no full stop.
+ */
+const giveUpWebgpu = (reason) => {
+  isWebgpuAvailable = false;
+  engineWanted = "webgl";
+  webgpuRenderer = null;
+  helpDialog.setWebgpuAvailable(false);
+  syncHelpDialog();
+  console.info(`WebGPU is not available, so WebGL draws: ${reason}`);
+};
+
+/** #### Loads the WebGPU renderer's code and makes the renderer
+ * - Its first frame is the next one the loop draws while WebGPU is wanted.
+ * - A failure at any point gives WebGPU up, whichever engine is wanted by
+ *   then; so does a later loss of the device.
+ */
+const loadWebgpuRenderer = async () => {
+  try {
+    const { createWebgpuRenderer } = await import("./webgpu/renderer.js");
+    const loaded = await createWebgpuRenderer({
+      camera,
+      canvas: webgpuCanvas,
+      lights,
+      onDeviceLost: (message) => {
+        if (isWebgpuAvailable) giveUpWebgpu(`the device was lost, ${message}`);
+      },
+      scene,
+      uniforms: quad.material.uniforms,
+    });
+    // The device may have been lost while the pipeline was being made.
+    if (!isWebgpuAvailable) return;
+    loaded.resize(
+      camera.view.fullWidth,
+      camera.view.fullHeight,
+      drawnPixelRatio,
+    );
+    webgpuCanvas.dataset.view = "march";
+    webgpuRenderer = loaded;
+  } catch (error) {
+    if (isWebgpuAvailable) giveUpWebgpu(error.message);
+  }
+};
+
+/** #### Asks for an engine, which the loop draws with once it is ready
+ * - Does nothing for WebGPU where it is not available.
+ * @param engine The engine, as `ENGINES` in src/scene/engine.js names them.
+ */
+const wantEngine = (engine) => {
+  if (engine === "webgpu") {
+    if (!isWebgpuAvailable) return;
+    webgpuStart ??= loadWebgpuRenderer();
+  }
+  engineWanted = engine;
+  syncHelpDialog();
+};
+
 // The arrow keys on the welcome page and the interludes are gated here,
 // since src/ui/keys.js cancels them before any dialog sees them.
 connectKeys({
@@ -1156,6 +1252,9 @@ connectKeys({
   isPopupFocused: () => performanceDialog.hasFocus(),
   onDismiss: dismissModalByKey,
   onDown: () => revealByVisitor(-1),
+  onEngineToggle: () => {
+    wantEngine(engineWanted === "webgpu" ? "webgl" : "webgpu");
+  },
   onHelp: () => helpDialog.open(),
   onLeft: () => {
     arrows.pressPrevious();
@@ -1196,6 +1295,7 @@ const helpDialog = connectHelpDialog({
   isTouch: () => touchScreen.matches,
   onClose: tooltip.hide,
   onControlsChange: (shown) => controlsToggle.setControlsShown(shown),
+  onEngineChange: wantEngine,
   onOpen: tooltip.hide,
   onPerformance: () => performanceDialog.open(),
   onSchemeChange: setColorSchemeMode,
@@ -1242,7 +1342,8 @@ showPageControls("other");
 showSliders();
 writeHash();
 const controlsToggle = connectControlsToggle({ onChange: syncHelpDialog });
-syncHelpDialog();
+if (isWebgpuAvailable) wantEngine(engineWanted);
+else giveUpWebgpu("the browser does not offer it");
 // The viewer editing the hash in the URL starts a transition to the page
 // it names; history.replaceState() fires no `hashchange`, so the tour's
 // own writes never reach here.
@@ -1359,6 +1460,10 @@ timer.connect(document); // no jump after the tab is hidden and shown again
 const renderFrame = (timestampMs) => {
   timer.update(timestampMs);
   const deltaSeconds = timer.getDelta();
+  if (isResizeDue) {
+    isResizeDue = false;
+    resize(observedSize.width, observedSize.height);
+  }
   // The Help and Settings modal pauses all that moves by itself: the colour
   // scheme's blend, the favicon, Auto, the frame-rate count and the loading
   // screen keep real time, so a change made in the modal still shows behind
@@ -1445,10 +1550,21 @@ const renderFrame = (timestampMs) => {
   // begun to fade, so the first draw's stall never counts, and only on a
   // page with a cake, as a page without one costs too little to judge by.
   // Setting the pixel ratio resizes, and so clears, the canvas, so it comes
-  // before the frame is drawn.
+  // before the frame is drawn. The levels hold while WebGPU draws, and the
+  // frame that returns to WebGL settles Auto first, as the time it would
+  // judge is a WebGPU frame's.
+  const engine = webgpuRenderer === null ? "webgl" : engineWanted;
+  if (
+    autoState !== null &&
+    engine === "webgl" &&
+    engineDrawing === "webgpu"
+  ) {
+    settleAuto(autoState);
+  }
   const pixelRatio = readPixelRatio();
   if (
     autoState !== null &&
+    engine === "webgl" &&
     !isLoading &&
     isCakePage(PAGES[pageIndex]) &&
     stepAuto(renderScaleCeilingNow(), deltaSeconds, hasSplitFrame, autoState)
@@ -1459,17 +1575,36 @@ const renderFrame = (timestampMs) => {
   if (nextPixelRatio !== drawnPixelRatio) {
     drawnPixelRatio = nextPixelRatio;
     renderer.setPixelRatio(nextPixelRatio);
+    webgpuRenderer?.resize(
+      camera.view.fullWidth,
+      camera.view.fullHeight,
+      nextPixelRatio,
+    );
   }
   countFrame(deltaSeconds);
-  drawFrame(
-    camera,
-    framePasses,
-    renderer,
-    scene,
-    frameTargets,
-    quad.material.uniforms,
-  );
-  if (isLoading && stepLoading(loadingState, deltaSeconds)) {
+  if (engine === "webgpu") {
+    webgpuRenderer.draw();
+  } else {
+    drawFrame(
+      camera,
+      framePasses,
+      renderer,
+      scene,
+      frameTargets,
+      quad.material.uniforms,
+    );
+  }
+  // Written after the draw, so the canvas it shows already holds a picture.
+  if (engine !== engineDrawing) {
+    engineDrawing = engine;
+    document.documentElement.dataset.engine = engine;
+  }
+  // The loading screen stays until the engine the page starts in draws.
+  if (
+    isLoading &&
+    engine === engineWanted &&
+    stepLoading(loadingState, deltaSeconds)
+  ) {
     isLoading = false;
     loading.dataset.loaded = "";
   }

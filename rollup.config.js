@@ -2,8 +2,10 @@
  * @fileoverview
  * Builds the site in `docs/` from the source site in `app/`: Rollup bundles
  * `app/src/main.js` into `main.js`, with the shaders in a parallel chunk,
- * `shaders.js`, and Terser minifies both. `three` stays external, so the
- * bundle still loads it through the import map. Run it with `npm run build`.
+ * `shaders.js`, and the WebGPU renderer in one that loads only when it is
+ * first asked for, `webgpu.js`, and Terser minifies all three. `three` stays
+ * external, so the bundle still loads it through the import map. Run it with
+ * `npm run build`.
  */
 
 import terser from "@rollup/plugin-terser";
@@ -28,20 +30,29 @@ const IMPORT_MAP_OPEN = '<script type="importmap">';
 const SCRIPT_CLOSE = "</script>";
 const SHADERS_PRELOAD_TAG = '<link rel="modulepreload" href="shaders.js" />';
 
-/** Says whether a module belongs in the shaders chunk: the field, and the
- * two shader files, whose imports Rollup then pulls in with them. */
-const isShaderModule = (id) => {
+/** Names the chunk a module belongs in, or `undefined` to leave it to Rollup.
+ * The shaders chunk is the field and the two shader files, and the WebGPU
+ * chunk every module of that renderer. Rollup pulls a chunk's static imports
+ * in with it, unless another named chunk holds them, so a module under
+ * `src/webgpu/` that imported one of `main.js`'s own would make the page load
+ * the chunk at the start. */
+const chunkNameOf = (id) => {
   const path = relative(SRC_DIR, id).split(sep).join("/");
-  return (
+  if (path.startsWith("webgpu/")) return "webgpu";
+  if (
     path.startsWith("sdf/") ||
     path === "raymarch/fragment.js" ||
     path === "raymarch/vertex.js"
-  );
+  ) {
+    return "shaders";
+  }
+  return undefined;
 };
 
 /** Returns the built page: the source page, loading `main.js`, with a
- * `modulepreload` for `shaders.js` after the import map. Throws when the
- * source page does not have the script tags it expects. */
+ * `modulepreload` for `shaders.js`, though none for `webgpu.js`, after the
+ * import map. Throws when the source page does not have the script tags it
+ * expects. */
 const builtIndexOf = (sourceHtml) => {
   const mapOpenIndex = sourceHtml.indexOf(IMPORT_MAP_OPEN);
   const mapCloseIndex = sourceHtml.indexOf(SCRIPT_CLOSE, mapOpenIndex);
@@ -86,7 +97,7 @@ export default {
     dir: DOCS_DIR,
     entryFileNames: "main.js",
     format: "es",
-    manualChunks: (id) => (isShaderModule(id) ? "shaders" : undefined),
+    manualChunks: chunkNameOf,
   },
   plugins: [terser(), siteFiles()],
 };

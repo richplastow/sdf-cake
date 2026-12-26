@@ -352,10 +352,11 @@ body {
 }
 
 /*
- * The WebGL canvas stays transparent and fills the viewport behind the page.
- * Its grab cursor says a drag turns the cake. The browser neither scrolls
- * nor zooms on a touch drag or pinch over it, and selects no text on a
- * mouse drag; Safari still needs the prefixed property.
+ * Each engine's canvas, WebGL's and WebGPU's, one over the other, stays
+ * transparent and fills the viewport behind the page. Its grab cursor says a
+ * drag turns the cake. The browser neither scrolls nor zooms on a touch drag
+ * or pinch over it, and selects no text on a mouse drag; Safari still needs
+ * the prefixed property.
  */
 .scene {
   position: fixed;
@@ -367,6 +368,16 @@ body {
   touch-action: none;
   -webkit-user-select: none;
   user-select: none;
+}
+
+/*
+ * Only the canvas of the engine drawing shows, which src/main.js names in
+ * `data-engine` on `<html>`: the WebGL one until then. The other keeps its
+ * size, so either serves to measure the view, and takes no pointer.
+ */
+html:not([data-engine="webgpu"]) .scene-webgpu,
+html[data-engine="webgpu"] .scene:not(.scene-webgpu) {
+  visibility: hidden;
 }
 
 /*

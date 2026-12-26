@@ -18,42 +18,43 @@ const PAUSED_SHORTCUTS = new Set([
   "up",
 ]);
 
-/** #### Takes the window's shortcuts: arrow keys, Space, ‘p’ and five more
+/** #### Takes the window's shortcuts: arrow keys, Space, ‘p’ and six more
  * - Listens on `window` in the capture phase and cancels each press it
  *   handles, so the keys work whatever has focus, a focused range input
  *   never also steps itself, a focused button is never also pressed, and
  *   nothing else in the page sees them.
  * - What a press means is shortcutOf()'s: the plain keys, Shift + Left for
  *   the previous page on every platform, ‘t’ for the colour scheme
- *   cycle, ‘h’ or ‘?’ for help, ‘x’ to dismiss it and ‘q’, for
- *   quality, to open or close the Performance popup, a shortcut the app
- *   never tells a visitor of. Any press with Alt, Ctrl or Cmd held is left
- *   alone, so the browser's own shortcuts, such as Alt-Left and Cmd-Left
- *   for back, and Ctrl-P, keep working.
+ *   cycle, ‘r’ to switch the rendering engine, ‘h’ or ‘?’ for help, ‘x’ to
+ *   dismiss it and ‘q’, for quality, to open or close the Performance
+ *   popup, a shortcut the app never tells a visitor of. Any press with Alt,
+ *   Ctrl or Cmd held is left alone, so the browser's own shortcuts, such as
+ *   Alt-Left and Cmd-Left for back, Cmd-R and Ctrl-P, keep working.
  * - Key repeat is allowed for the arrows: each repeat calls its handler
- *   again. A held Space, ‘p’, ‘q’, ‘t’, ‘h’, ‘x’ or Shift + Left is
+ *   again. A held Space, ‘p’, ‘q’, ‘r’, ‘t’, ‘h’, ‘x’ or Shift + Left is
  *   cancelled but calls nothing after its first press, so holding one
- *   never flickers the turntable or the play state, or cycles the
- *   scheme or walks back, again and again.
+ *   never flickers the turntable, the play state or the engine, or cycles
+ *   the scheme or walks back, again and again.
  * - While the modal Help dialog is open, the arrows, ‘p’ and Shift + Left
  *   call nothing and are not cancelled, so they belong to the dialog, and a
  *   focused radio steps with the arrow keys as the browser means. Space,
- *   ‘q’, ‘t’, ‘h’ and ‘x’ are handled as ever.
+ *   ‘q’, ‘r’, ‘t’, ‘h’ and ‘x’ are handled as ever.
  * - The Performance popup is not modal, so every shortcut works while it is
  *   open. Only while focus is inside it, which Tab alone brings, are the
  *   arrows left to the browser, so a focused group of radios steps.
  * @param handlers `isModalOpen`, called with no arguments to tell whether
  *   the Help dialog is open; `isPopupFocused`, called with no arguments to
  *   tell whether focus is inside the Performance popup; and `onDismiss`,
- *   `onDown`, `onHelp`, `onLeft`, `onPerformanceToggle`, `onPlayPause`,
- *   `onPreviousPage`, `onRight`, `onSchemeCycle`, `onSpace` and `onUp`, each
- *   called with no arguments on a press of its key.
+ *   `onDown`, `onEngineToggle`, `onHelp`, `onLeft`, `onPerformanceToggle`,
+ *   `onPlayPause`, `onPreviousPage`, `onRight`, `onSchemeCycle`, `onSpace`
+ *   and `onUp`, each called with no arguments on a press of its key.
  */
 export const connectKeys = ({
   isModalOpen,
   isPopupFocused,
   onDismiss,
   onDown,
+  onEngineToggle,
   onHelp,
   onLeft,
   onPerformanceToggle,
@@ -76,6 +77,9 @@ export const connectKeys = ({
           break;
         case "down":
           onDown();
+          break;
+        case "engine-toggle":
+          if (!event.repeat) onEngineToggle();
           break;
         case "help":
           if (!event.repeat) onHelp();
@@ -117,9 +121,10 @@ export const connectKeys = ({
 /** #### Names the shortcut a key press makes, or `null` to leave it alone
  * - Keys with no Alt, Ctrl or Cmd held: `"down"`, `"right"` and `"up"` for
  *   the arrows, `"space"` for Space, `"performance"` for ‘q’ or ‘Q’,
- *   `"play-pause"` for ‘p’ or ‘P’, `"scheme-cycle"` for ‘t’ or ‘T’,
- *   `"help"` for ‘h’, ‘H’ or ‘?’, and `"dismiss"` for ‘x’ or ‘X’. Shift does
- *   not change them, as ‘?’ needs it on most layouts.
+ *   `"play-pause"` for ‘p’ or ‘P’, `"engine-toggle"` for ‘r’ or ‘R’,
+ *   `"scheme-cycle"` for ‘t’ or ‘T’, `"help"` for ‘h’, ‘H’ or ‘?’, and
+ *   `"dismiss"` for ‘x’ or ‘X’. Shift does not change them, as ‘?’ needs it
+ *   on most layouts.
  * - Left, in the same way: `"previous-page"` with Shift held, on every
  *   platform, and `"left"` without it. Shift is read first, so Shift +
  *   Left never steps the slider. Chrome on macOS takes Cmd + Left for
@@ -130,9 +135,9 @@ export const connectKeys = ({
  * - Pure: reads only its argument, so Node can run it.
  * @param event A key event's `altKey`, `ctrlKey`, `key`, `metaKey` and
  *   `shiftKey`.
- * @returns `"dismiss"`, `"down"`, `"help"`, `"left"`, `"performance"`,
- *   `"play-pause"`, `"previous-page"`, `"right"`, `"scheme-cycle"`,
- *   `"space"` or `"up"`, or `null`.
+ * @returns `"dismiss"`, `"down"`, `"engine-toggle"`, `"help"`, `"left"`,
+ *   `"performance"`, `"play-pause"`, `"previous-page"`, `"right"`,
+ *   `"scheme-cycle"`, `"space"` or `"up"`, or `null`.
  */
 export const shortcutOf = (event) => {
   const { altKey, ctrlKey, key, metaKey, shiftKey } = event;
@@ -158,6 +163,9 @@ export const shortcutOf = (event) => {
     case "Q":
     case "q":
       return "performance";
+    case "R":
+    case "r":
+      return "engine-toggle";
     case "T":
     case "t":
       return "scheme-cycle";
