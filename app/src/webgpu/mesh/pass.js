@@ -1,6 +1,11 @@
 import { createShaderModule } from "../device.js";
-import { indexCountOf, isSheet, VERTEX_BYTES } from "./faces.js";
+import { VERTEX_BYTES } from "./faces.js";
 import { meshShaderWgsl } from "./shader.js";
+import {
+  createShadowMap,
+  drawMeshes,
+  pipelinesOfMeshes,
+} from "./shadow-map.js";
 
 const DEPTH_FORMAT = "depth24plus";
 const FAR_DEPTH = 1; // the far plane's depth in WebGPU's clip space
@@ -8,9 +13,13 @@ const NORMAL_OFFSET_BYTES = 16; // a vertex's normal follows its position
 const SAMPLE_COUNT = 4; // a pixel, for antialiasing
 const TRIANGLE_VERTEX_COUNT = 3; // one triangle covers the viewport
 
-/** #### Creates the mesh view's render pass
- * - Draws the empty ground, then every mesh that is drawn, antialiased, with
- *   no face culled, as a cut lets the inside of the outside show.
+/** #### Creates the mesh view's render passes
+ * - The first draws the key light's shadow map, in every frame, as the light
+ *   turns with the viewer.
+ * - The second draws the empty ground, then every mesh that is drawn, twice:
+ *   its depth, less what is cut from it, and then the colour of the pixels
+ *   whose depth is left, so each is shaded once. It is antialiased, with no
+ *   face culled, as a cut lets the inside of the outside show.
  * - Compiles its pipelines without blocking the page, and rejects where the
  *   shader or a pipeline is invalid.
  * @param bindGroup The bind group of the `frame` and `cake` uniforms.
@@ -19,9 +28,9 @@ const TRIANGLE_VERTEX_COUNT = 3; // one triangle covers the viewport
  * @param format The texture format of the view it draws to.
  * @param meshes The meshes, from createMeshes().
  * @returns `draw`, which takes a GPUCommandEncoder and the GPUTextureView to
- *   draw to, and encodes the pass; and `resize`, which takes the canvas's
- *   size in pixels, as the pass's own textures must have it, and must be
- *   called before the first draw.
+ *   draw to, and encodes both passes; and `resize`, which takes the
+ *   canvas's size in pixels, as the colour pass's own textures must have it,
+ *   and must be called before the first draw.
  */
 export const createMeshPass = async ({
   bindGroup,
@@ -31,53 +40,79 @@ export const createMeshPass = async ({
   meshes,
 }) => {
   const module = await createShaderModule(meshShaderWgsl, device, "mesh");
-  const layout = device.createPipelineLayout({
-    bindGroupLayouts: [bindGroupLayout],
+  const shadowMap = await createShadowMap({
+    bindGroup,
+    bindGroupLayout,
+    device,
+    meshes,
+    module,
   });
-  const createPipeline = (fragmentName, vertex, depthStencil) =>
+  const layout = device.createPipelineLayout({
+    bindGroupLayouts: [bindGroupLayout, shadowMap.mapBindGroupLayout],
+  });
+  const createPipeline = (fragmentName, target, vertex, depthStencil) =>
     device.createRenderPipelineAsync({
       depthStencil: { ...depthStencil, format: DEPTH_FORMAT },
-      fragment: { entryPoint: fragmentName, module, targets: [{ format }] },
+      fragment: {
+        entryPoint: fragmentName,
+        module,
+        targets: [{ format, ...target }],
+      },
       label: `mesh ${fragmentName}`,
       layout,
       multisample: { count: SAMPLE_COUNT },
       vertex: { ...vertex, module },
     });
-  const createFacePipeline = (fragmentName) =>
-    createPipeline(
-      fragmentName,
+  const faceVertex = {
+    buffers: [
       {
-        buffers: [
+        arrayStride: VERTEX_BYTES,
+        attributes: [
+          { format: "float32x4", offset: 0, shaderLocation: 0 },
           {
-            arrayStride: VERTEX_BYTES,
-            attributes: [
-              { format: "float32x4", offset: 0, shaderLocation: 0 },
-              {
-                format: "float32x4",
-                offset: NORMAL_OFFSET_BYTES,
-                shaderLocation: 1,
-              },
-            ],
+            format: "float32x4",
+            offset: NORMAL_OFFSET_BYTES,
+            shaderLocation: 1,
           },
         ],
-        entryPoint: "faceVertexMain",
       },
-      { depthCompare: "less-equal", depthWriteEnabled: true },
-    );
-  const [emptyPipeline, platePipeline, sheetPipeline, stackPipeline] =
+    ],
+    entryPoint: "faceVertexMain",
+  };
+  // Depth alone, with the cut's discards: the colour target is not written.
+  const createCutPipeline = (fragmentName) =>
+    createPipeline(fragmentName, { writeMask: 0 }, faceVertex, {
+      depthCompare: "less",
+      depthWriteEnabled: true,
+    });
+  const createColorPipeline = (fragmentName) =>
+    createPipeline(fragmentName, {}, faceVertex, {
+      depthCompare: "equal",
+      depthWriteEnabled: false,
+    });
+  const [emptyPipeline, plate, stack, plateCut, sheetCut, stackCut] =
     await Promise.all([
       createPipeline(
         "emptyFragmentMain",
+        {},
         { entryPoint: "emptyVertexMain" },
         { depthCompare: "always", depthWriteEnabled: false },
       ),
-      createFacePipeline("plateFragmentMain"),
-      createFacePipeline("sheetFragmentMain"),
-      createFacePipeline("stackFragmentMain"),
+      createColorPipeline("plateFragmentMain"),
+      createColorPipeline("stackFragmentMain"),
+      createCutPipeline("plateCutMain"),
+      createCutPipeline("sheetCutMain"),
+      createCutPipeline("stackCutMain"),
     ]);
-  const pipelines = meshes.map(({ face }) => {
-    if (face.part === "plate") return platePipeline;
-    return isSheet(face) ? sheetPipeline : stackPipeline;
+  const colorPipelines = pipelinesOfMeshes(meshes, {
+    plate,
+    sheet: stack,
+    stack,
+  });
+  const cutPipelines = pipelinesOfMeshes(meshes, {
+    plate: plateCut,
+    sheet: sheetCut,
+    stack: stackCut,
   });
 
   // Made once, with the views replaced as they change, so a draw allocates
@@ -104,19 +139,15 @@ export const createMeshPass = async ({
 
   return {
     draw: (encoder, view) => {
+      shadowMap.draw(encoder);
       colorAttachment.resolveTarget = view;
       const pass = encoder.beginRenderPass(passDescriptor);
       pass.setBindGroup(0, bindGroup);
+      pass.setBindGroup(1, shadowMap.mapBindGroup);
       pass.setPipeline(emptyPipeline);
       pass.draw(TRIANGLE_VERTEX_COUNT);
-      for (let index = 0; index < meshes.length; index++) {
-        const { face, indexBuffer, isDrawn, vertexBuffer } = meshes[index];
-        if (!isDrawn) continue;
-        pass.setPipeline(pipelines[index]);
-        pass.setVertexBuffer(0, vertexBuffer);
-        pass.setIndexBuffer(indexBuffer, "uint32");
-        pass.drawIndexed(indexCountOf(face));
-      }
+      drawMeshes(meshes, pass, cutPipelines);
+      drawMeshes(meshes, pass, colorPipelines);
       pass.end();
     },
     resize: (width, height) => {

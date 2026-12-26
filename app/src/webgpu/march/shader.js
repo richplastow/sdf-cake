@@ -77,17 +77,6 @@ ${outputWgsl}
     return lightShareAt(directionToLight, HIDE_NONE, normal, point);
   }
 
-  // The occlusion at a hit, for shadeAt(), read only on a layer whose holes
-  // show: 1.0 on every other material.
-  fn cavityOcclusionAt(materialId: f32, normal: vec3f, point: vec3f) -> f32 {
-    if (materialId >= MATERIAL_PLATE - 0.5) { return 1.0; }
-    let slot = i32(materialId + 0.5);
-    if (cake.layerCrumbs[slot].x <= 0.0 || cake.layerFinishes[slot].w > 0.5) {
-      return 1.0;
-    }
-    return occlusionAt(normal, point, slot);
-  }
-
   @fragment
   fn fragmentMain(input: VertexOutput) -> @location(0) vec4f {
     let direction = rayDirectionAt(input.ndc);

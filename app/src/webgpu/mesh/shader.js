@@ -1,8 +1,8 @@
 /**
  * @fileoverview
  * The mesh view's shader: the triangles the mesher made, put in place by the
- * camera, with each pixel's material read from the field and the eaten slice
- * cut from them pixel by pixel.
+ * camera, with the eaten slice cut from them pixel by pixel, each pixel's
+ * material and pores read from the field, and the key light's shadow map.
  */
 
 import { traceWgsl } from "../march/trace.js";
@@ -21,13 +21,17 @@ import { uniformsWgsl } from "../uniforms.js";
 /** #### The mesh view's WGSL, with its vertex and fragment entry points
  * - `emptyVertexMain` and `emptyFragmentMain` draw what shows where there is
  *   no cake, with no vertex buffer, as three vertices.
- * - `faceVertexMain` puts a face's vertices in place. Its pixels are drawn
- *   by `plateFragmentMain`, by `stackFragmentMain`, which discards what the
- *   slice has taken, or by `sheetFragmentMain`, for a cut face, which
- *   discards what lies outside the cake. The cut's edges are therefore where
- *   the uniforms put them in each frame, whatever the mesh's grid.
- * - A pixel is shaded with the vertices' normal, with no shadow and no
- *   occlusion.
+ * - `faceVertexMain` puts a face's vertices in place, and
+ *   `shadowVertexMain` puts them where the key light sees them.
+ * - `plateCutMain`, `sheetCutMain` and `stackCutMain` draw depth alone. The
+ *   stack's discards what the slice has taken, and the sheet's, for a cut
+ *   face, what lies outside the cake. The cut's edges are therefore where the
+ *   uniforms put them in each frame, whatever the mesh's grid.
+ * - `plateFragmentMain` and `stackFragmentMain` draw the colour of the pixels
+ *   whose depth is left. A pixel over a pore is shaded at the pore's wall,
+ *   with the field's normal and the crumb's occlusion; one of a surface with
+ *   no pores keeps the mesh's point and normal. The key light's shadow is
+ *   read from the shadow map, at group 1.
  */
 export const meshShaderWgsl = /* wgsl */ `
 ${uniformsWgsl}
@@ -46,6 +50,36 @@ ${outputWgsl}
   // How far outside the cake a cut face's pixel may lie, in metres, and
   // still be drawn.
   const CUT_EDGE_EPSILON_METERS = 0.0005;
+  // The march from a pixel of the smooth mesh into the detailed field: how
+  // far it goes, in metres, its most reads of the field, and how far off the
+  // surface a pixel must lie, in metres, to march at all. A pore's pixel
+  // marches from SURFACE_EPSILON_METERS, the march view's own test of a hit,
+  // as most pores are shallow; anything else waits until it is clear of the
+  // 0.2 mm by which the mesher lets a vertex float.
+  const RELIEF_MAX_METERS = 0.008;
+  const RELIEF_MAX_STEPS = 8;
+  const RELIEF_START_METERS = 0.0003;
+  // The most reads of the field surfaceOf() makes: the march's, the one where
+  // it stops, the normal's four and the depth's.
+  const SURFACE_MAX_READS = RELIEF_MAX_STEPS + 6;
+  // The depths below the smooth surface, in metres, between which a pore
+  // fades out of the key light. The shadow map holds the smooth mesh, and
+  // its bias would leave much of a pore 1 to 2 mm deep lit.
+  const RELIEF_SHADOW_START_METERS = 0.0005;
+  const RELIEF_SHADOW_END_METERS = 0.002;
+  // How far a point is moved towards the key light before its depth is
+  // compared with the shadow map's, in metres, so that no surface shadows
+  // itself: always, and, as well, times one minus the cosine to the light,
+  // since a texel covers more of a surface the light grazes.
+  const SHADOW_BIAS_METERS = 0.0015;
+  const SHADOW_SLOPE_BIAS_METERS = 0.004;
+  // How far apart the reads that soften a shadow's edge lie, in texels.
+  const SHADOW_FILTER_TEXELS = 1.5;
+
+  // The key light's shadow map and its sampler, bound only for the pass that
+  // draws the colour.
+  @group(1) @binding(0) var shadowMap: texture_depth_2d;
+  @group(1) @binding(1) var shadowSampler: sampler_comparison;
 
   struct EmptyVertexOutput {
     @builtin(position) position: vec4f,
@@ -58,11 +92,31 @@ ${outputWgsl}
   // covers, by "centroid", as beyond an edge-on triangle's edge both would
   // run far off the surface.
   struct FaceVertexOutput {
-    @builtin(position) position: vec4f,
+    // Invariant, so that the colour's depth equals the depth drawn before it.
+    @builtin(position) @invariant position: vec4f,
     // As EmptyVertexOutput has it, so it changes evenly across the screen.
     @location(0) @interpolate(linear) ndc: vec2f,
     @location(1) @interpolate(perspective, centroid) normal: vec3f,
     @location(2) @interpolate(perspective, centroid) point: vec3f,
+  }
+
+  // A face's vertex as the key light sees it, with its point where a cut's
+  // fragment shader looks for it.
+  struct ShadowVertexOutput {
+    @builtin(position) position: vec4f,
+    @location(2) @interpolate(perspective, centroid) point: vec3f,
+  }
+
+  // What a pixel of the mesh shows, found in the detailed field: how far its
+  // point lies below the smooth surface, in metres, read for a relief pixel
+  // alone; whether it is one, moved off the mesh to the surface beneath; its
+  // material; its unit normal; and its point.
+  struct Surface {
+    depthMeters: f32,
+    isRelief: bool,
+    materialId: f32,
+    normal: vec3f,
+    point: vec3f,
   }
 
   // One triangle that covers the viewport, as the march view draws.
@@ -90,47 +144,198 @@ ${outputWgsl}
     return FaceVertexOutput(clip, clip.xy / clip.w, normal.xyz, position.xyz);
   }
 
-  // The colour of a pixel of a face, with its material from the field, holes
-  // and all, at its point on the smooth mesh.
-  fn faceColorOf(input: FaceVertexOutput) -> vec4f {
-    let materialId = cakeFieldOf(input.point, HIDE_NONE, false).y;
-    var outgoingLight = vec3f(0.0);
-    if (materialId > MATERIAL_FLAME_FIRST - 0.5) {
-      // A flame emits its own light, and is not shaded.
-      outgoingLight = flameRadianceAt(materialId, input.point);
-    } else {
-      let viewer = frame.cameraWorldMatrix[3].xyz; // the camera's place
-      outgoingLight = totalOf(
-        shadeAt(
-          materialId,
-          normalize(input.normal),
-          input.point,
-          normalize(viewer - input.point),
-          1.0, // the key light's share: no shadow
-          1.0 // no occlusion
-        )
-      );
-    }
-    return outputColorOf(outgoingLight, input.ndc, input.position.xy);
+  @vertex
+  fn shadowVertexMain(@location(0) position: vec4f) -> ShadowVertexOutput {
+    let point = position.xyz;
+    return ShadowVertexOutput(frame.keyShadowMatrix * vec4f(point, 1.0), point);
   }
 
+  // Cuts nothing: the plate is never eaten.
   @fragment
-  fn plateFragmentMain(input: FaceVertexOutput) -> @location(0) vec4f {
-    return faceColorOf(input);
-  }
+  fn plateCutMain() {}
 
   @fragment
-  fn sheetFragmentMain(input: FaceVertexOutput) -> @location(0) vec4f {
+  fn sheetCutMain(
+    @location(2) @interpolate(perspective, centroid) point: vec3f
+  ) {
     // The plate is left out, or the sheet would draw a line where it meets
     // the plate beyond the cake.
-    let outside = stackFieldOf(input.point, HIDE_NONE, true).x;
+    let outside = stackFieldOf(point, HIDE_NONE, true).x;
     if (outside > CUT_EDGE_EPSILON_METERS) { discard; }
-    return faceColorOf(input);
+  }
+
+  @fragment
+  fn stackCutMain(
+    @location(2) @interpolate(perspective, centroid) point: vec3f
+  ) {
+    if (cutDistanceOf(point) < 0.0) { discard; }
+  }
+
+  // The colour is drawn by shaders that discard nothing, a part at a time,
+  // each shading its part's own materials alone. Metal's compiler aborted on
+  // one that both discarded and read the field for pores; and in one that
+  // shaded both parts, a worn metal plate's pixels spoilt the colour of the
+  // cake's pixels beside them (macOS 26, 26 December 2026).
+  @fragment
+  fn plateFragmentMain(input: FaceVertexOutput) -> @location(0) vec4f {
+    return faceColorOf(input, true);
   }
 
   @fragment
   fn stackFragmentMain(input: FaceVertexOutput) -> @location(0) vec4f {
-    if (cutDistanceOf(input.point) < 0.0) { discard; }
-    return faceColorOf(input);
+    return faceColorOf(input, false);
+  }
+
+  // The colour of a pixel of a face of the plate, or of the stack.
+  fn faceColorOf(input: FaceVertexOutput, isPlate: bool) -> vec4f {
+    let viewer = frame.cameraWorldMatrix[3].xyz; // the camera's place
+    let direction = normalize(input.point - viewer);
+    let surface =
+      surfaceOf(direction, isPlate, normalize(input.normal), input.point);
+    if (surface.materialId > MATERIAL_FLAME_FIRST - 0.5) {
+      // A flame emits its own light, and is not shaded.
+      let radiance = flameRadianceAt(surface.materialId, surface.point);
+      return outputColorOf(radiance, input.ndc, input.position.xy);
+    }
+    var occlusion = 1.0; // as it is all over the smooth surface
+    if (surface.isRelief) {
+      occlusion = cavityOcclusionAt(
+        surface.materialId,
+        surface.normal,
+        surface.point
+      );
+    }
+    let poreShare = 1.0 - smoothstep(
+      RELIEF_SHADOW_START_METERS,
+      RELIEF_SHADOW_END_METERS,
+      surface.depthMeters
+    );
+    let outgoingLight = totalOf(
+      shadeAt(
+        surface.materialId,
+        surface.normal,
+        surface.point,
+        -direction,
+        keyShareAt(surface.normal, surface.point) * poreShare,
+        occlusion
+      )
+    );
+    return outputColorOf(outgoingLight, input.ndc, input.position.xy);
+  }
+
+  // The surface a pixel of the smooth mesh shows. Where the pixel floats
+  // over a pore, or over anything else the mesh rounds off, it is moved
+  // along its ray to the surface beneath, a few steps, as march() steps.
+  // There, or where the mesh is full of pores, it takes the detailed field's
+  // normal, by normalAt()'s tetrahedron, in place of the mesh's.
+  //
+  // One loop makes every read of the field, by one call: the march's, whose
+  // first says whether to march at all, and whose last gives a march that
+  // ran out the material nearest to where it stopped; then the normal's
+  // four; then the depth's. A GPU's compiler pastes the whole field in at
+  // each call written, so one call keeps the shader small.
+  fn surfaceOf(
+    direction: vec3f,
+    isPlate: bool,
+    meshNormal: vec3f,
+    start: vec3f
+  ) -> Surface {
+    var surface = Surface(0.0, false, 0.0, meshNormal, start);
+    var alongMeters = 0.0;
+    var gradient = vec3f(0.0);
+    var stepFactor = 1.0;
+    // Which read it is on: -1 for the march's, 0 to 3 for the normal's
+    // corners, and 4 for the depth's.
+    var stage = -1;
+    for (var i = 0; i < SURFACE_MAX_READS; i++) {
+      let corner = 2.0 * vec3f(
+        f32(((stage + 3) >> 1) & 1),
+        f32((stage >> 1) & 1),
+        f32(stage & 1)
+      ) - 1.0;
+      let isCorner = stage >= 0 && stage < 4;
+      let offset = select(0.0, NORMAL_EPSILON_METERS, isCorner) * corner;
+      let field = partFieldOf(isPlate, stage == 4, surface.point + offset);
+
+      if (stage < 0) {
+        surface.materialId = field.y;
+        if (i == 0) {
+          let isPitted = isPittedAt(field.y);
+          surface.isRelief = field.x >=
+            select(RELIEF_START_METERS, SURFACE_EPSILON_METERS, isPitted);
+          if (!surface.isRelief && !isPitted) { break; }
+          stepFactor = marchStepFactor();
+        }
+        if (
+          !surface.isRelief ||
+          field.x < SURFACE_EPSILON_METERS ||
+          alongMeters >= RELIEF_MAX_METERS ||
+          i == RELIEF_MAX_STEPS
+        ) {
+          stage = 0;
+        } else {
+          alongMeters =
+            min(alongMeters + stepFactor * field.x, RELIEF_MAX_METERS);
+          surface.point = start + direction * alongMeters;
+        }
+      } else if (isCorner) {
+        gradient += corner * field.x;
+        stage++;
+        if (stage == 4) {
+          surface.normal = normalize(gradient);
+          if (!surface.isRelief) { break; }
+        }
+      } else {
+        surface.depthMeters = -field.x;
+        break;
+      }
+    }
+    return surface;
+  }
+
+  // The field of one part of the cake, the plate or all that stands on it,
+  // at p, as cakeFieldOf() gives the whole's: the detailed field, or the
+  // smooth one.
+  fn partFieldOf(isPlate: bool, isSmooth: bool, p: vec3f) -> vec2f {
+    if (isPlate) { return plateField(p, vec2f(length(p.xz), p.y), isSmooth); }
+    return stackFieldOf(p, HIDE_NONE, isSmooth);
+  }
+
+  // The share of the key light that reaches a point, for shadeAt(), from 0.0
+  // in full shadow to 1.0 in none, by the shadow map: the mean of a 3 by 3
+  // block of comparisons, each itself blended between four texels, so a
+  // shadow's edge is soft. It takes the unit normal the point is shaded
+  // with. A face turned from the light reads nothing: shadeAt() gives it
+  // none. Anything that casts into the map can call it.
+  fn keyShareAt(normal: vec3f, point: vec3f) -> f32 {
+    let directionToLight = frame.directionalLightDirections[0].xyz;
+    let cosine = dot(normal, directionToLight);
+    if (cosine <= 0.0) { return 1.0; }
+    let bias = SHADOW_BIAS_METERS + SHADOW_SLOPE_BIAS_METERS * (1.0 - cosine);
+    let clip =
+      frame.keyShadowMatrix * vec4f(point + directionToLight * bias, 1.0);
+    // A texture's v runs down, where clip space's y runs up.
+    let uv = vec2f(0.5 + 0.5 * clip.x, 0.5 - 0.5 * clip.y);
+    let spacing = SHADOW_FILTER_TEXELS / vec2f(textureDimensions(shadowMap));
+    var sum = 0.0;
+    for (var y = -1; y <= 1; y++) {
+      for (var x = -1; x <= 1; x++) {
+        sum += textureSampleCompareLevel(
+          shadowMap,
+          shadowSampler,
+          uv + vec2f(f32(x), f32(y)) * spacing,
+          clip.z
+        );
+      }
+    }
+    return sum / 9.0;
+  }
+
+  // Whether a material's surface is full of pores: a layer whose holes show,
+  // or a plate of stone or earthenware with holes.
+  fn isPittedAt(materialId: f32) -> bool {
+    let isPlate = abs(materialId - MATERIAL_PLATE) < 0.5;
+    return hasOpenHoles(materialId) ||
+      (isPlate && isPlateStoneLike() && cake.plateCrumb.x > 0.0);
   }
 `;

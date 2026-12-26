@@ -127,12 +127,15 @@ export const NON_SHAPE_UNIFORMS = [
  *   linear space; a direction is a unit vector in world space, from the
  *   scene towards the light.
  * - `viewProjectionMatrix` takes a point in the world to clip space, with
- *   WebGPU's depth, 0 at the near plane to 1 at the far.
+ *   WebGPU's depth, 0 at the near plane to 1 at the far. `keyShadowMatrix`
+ *   takes one to the clip space of the shadow map, seen from the key light,
+ *   whose depth is 0 nearest the light.
  * - `drawingBufferSize` is in pixels, and the rest as the GLSL has them.
  */
 export const FRAME_UNIFORM_TABLE = [
   ["cameraProjectionMatrixInverse", "mat4x4f"],
   ["cameraWorldMatrix", "mat4x4f"],
+  ["keyShadowMatrix", "mat4x4f"],
   ["viewProjectionMatrix", "mat4x4f"],
   ["directionalLightColors", "vec4f", 4],
   ["directionalLightDirections", "vec4f", 4],

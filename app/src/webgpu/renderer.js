@@ -13,6 +13,7 @@ import { createDevice } from "./device.js";
 import { createMarchPass } from "./march/pass.js";
 import { createMesher, createMeshes } from "./mesh/mesher.js";
 import { createMeshPass } from "./mesh/pass.js";
+import { writeKeyShadowMatrix } from "./mesh/shadow-map.js";
 import {
   CAKE_UNIFORM_TABLE,
   FRAME_UNIFORM_TABLE,
@@ -159,6 +160,12 @@ export const createWebgpuRenderer = async ({
         .multiplyMatrices(DEPTH_REMAP_MATRIX, camera.projectionMatrix)
         .multiply(camera.matrixWorldInverse);
       writeLights(frameValues, lights);
+      writeKeyShadowMatrix(
+        lights.key.matrixWorld.elements,
+        frameValues.keyShadowMatrix.value,
+        frameValues.directionalLightDirections.value, // the key's is first
+        uniforms,
+      );
       frameValues.drawingBufferSize.value[0] = canvas.width;
       frameValues.drawingBufferSize.value[1] = canvas.height;
       packUniforms(frameFloats, frameInts, frameLayout, frameValues);
@@ -193,6 +200,7 @@ const createFrameValues = (camera, uniforms) => ({
   hemisphereDirection: { value: new Float32Array(3) },
   hemisphereGroundColor: { value: new Float32Array(3) },
   hemisphereSkyColor: { value: new Float32Array(3) },
+  keyShadowMatrix: { value: new Float32Array(16) },
   sheenTint: uniforms.sheenTint,
   viewProjectionMatrix: { value: new Matrix4() },
   viewportAspect: uniforms.viewportAspect,

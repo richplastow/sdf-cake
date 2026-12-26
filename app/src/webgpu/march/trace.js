@@ -4,7 +4,8 @@ import { toGlslFloat } from "../../sdf/decorations.js";
 /** #### The WGSL that walks the cake's field: marches, normal and occlusion
  * - Mirrors those functions of src/raymarch/fragment.js, name for name and
  *   in its order, with the constants they need, but for smoothFieldOf() and
- *   smoothNormalAt(), which only the mesher reads.
+ *   smoothNormalAt(), which only the mesher reads, and cavityOcclusionAt()
+ *   and hasOpenHoles(), the guards that the GLSL's shadeAt() makes itself.
  * - Needs uniformsWgsl and the modules of src/webgpu/sdf/ beside it. It
  *   reads neither a pixel's place nor a texture, so a compute shader can
  *   paste it too.
@@ -397,5 +398,20 @@ export const traceWgsl = /* wgsl */ `
       clamp(1.0 - AO_STRENGTH * shortfall, 0.0, 1.0),
       smoothstep(0.0, AO_DEPTH_FADE_METERS, depth)
     );
+  }
+
+  // Whether a material is a layer whose holes show: one with holes that are
+  // not filled.
+  fn hasOpenHoles(materialId: f32) -> bool {
+    if (materialId >= MATERIAL_PLATE - 0.5) { return false; }
+    let slot = i32(materialId + 0.5);
+    return cake.layerCrumbs[slot].x > 0.0 && cake.layerFinishes[slot].w <= 0.5;
+  }
+
+  // The occlusion at a hit, for shadeAt(), read only on a layer whose holes
+  // show: 1.0 on every other material.
+  fn cavityOcclusionAt(materialId: f32, normal: vec3f, point: vec3f) -> f32 {
+    if (!hasOpenHoles(materialId)) { return 1.0; }
+    return occlusionAt(normal, point, i32(materialId + 0.5));
   }
 `;
