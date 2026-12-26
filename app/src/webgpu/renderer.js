@@ -11,12 +11,13 @@
 
 import { Matrix4 } from "three";
 import { createCakeUniforms } from "../sdf/cake.js";
-import { createDevice } from "./device.js";
+import { createDevice, createShaderModule } from "./device.js";
 import { bakeMeshes, createBakePipelines } from "./export/bake.js";
 import { glbOf } from "./export/glb.js";
 import { createMarchPass } from "./march/pass.js";
 import { detailSettingsOf } from "./mesh/detail.js";
-import { scatterHalfCellsOf } from "./mesh/faces.js";
+import { createFaceTextures } from "./mesh/face-textures.js";
+import { isBakedFace, scatterHalfCellsOf } from "./mesh/faces.js";
 import { createInstances, traceShapes } from "./mesh/instances.js";
 import {
   createMesher,
@@ -25,6 +26,7 @@ import {
   resizeMeshes,
 } from "./mesh/mesher.js";
 import { createMeshPass } from "./mesh/pass.js";
+import { meshShaderWgsl } from "./mesh/shader.js";
 import { writeKeyShadowMatrix } from "./mesh/shadow-map.js";
 import {
   CAKE_UNIFORM_TABLE,
@@ -47,8 +49,6 @@ const DEPTH_REMAP_MATRIX = new Matrix4().set(
   ...[0, 0, 0.5, 0.5],
   ...[0, 0, 0, 1],
 );
-// What the march view, which meshes nothing, gives in place of the mesher's.
-const NO_COUNTS = { remeshCount: 0, triangleCount: 0 };
 // What an exported file says made it.
 const GLB_GENERATOR = "sdf-cake";
 
@@ -72,19 +72,23 @@ const GLB_GENERATOR = "sdf-cake";
  * @param scene The Scene that holds the camera and the lights.
  * @param uniforms The quad material's uniforms.
  * @param view The view, as `VIEWS` in src/scene/engine.js names them.
- * @returns `counts`, kept up to date by each draw: `remeshCount`, how many
- *   times the cake has been meshed, and `triangleCount`, how many triangles
- *   its meshes hold; `dispose`, which frees all it made; `draw`, which draws
- *   one frame; `exportGlb`, which takes a copy of the cake's uniforms, its
- *   topping opaque, and gives the ArrayBuffer of its GLB file, or `null` for
- *   a cake of no triangle, one call at a time, changing nothing the screen
- *   draws; `resize`, which takes the canvas's width and height, in CSS
- *   pixels, and the pixel ratio to draw at, sizes the canvas, and must be
- *   called before the first draw; and `setDetail`, which takes the mesh
- *   view's level of detail for the draws that follow. `setDetail` allocates
- *   nothing where the level is the one drawn, and does nothing in the march
- *   view; a new level frees the meshes and has the next draw trace the cake
- *   again.
+ * @returns `counts`, kept up to date by each draw, all 0 in the march view:
+ *   `bakeCount`, how many faces' textures have been baked, `liveFaceCount`,
+ *   how many of the faces drawn that have textures were drawn from the field
+ *   instead, as theirs were stale, `remeshCount`, how many times the cake has
+ *   been meshed, and `triangleCount`, how many triangles its meshes hold;
+ *   `dispose`, which frees all it made, the device with it; `draw`, which
+ *   takes the seconds since the last frame and draws one; `exportGlb`, which
+ *   takes a copy of the cake's uniforms, its topping opaque, and gives the
+ *   ArrayBuffer of its GLB file, or `null` for a cake of no triangle, one
+ *   call at a time, changing nothing the screen draws; `resize`, which takes
+ *   the canvas's width and height, in CSS pixels, and the pixel ratio to draw
+ *   at, sizes the canvas, and must be called before the first draw; and
+ *   `setDetail`, which takes the mesh view's level of detail for the draws
+ *   that follow. `setDetail` allocates nothing where the level is the one
+ *   drawn, and does nothing in the march view; a new level frees the meshes
+ *   and the faces' textures, and has the next draw trace the cake again and
+ *   the next ones bake it.
  */
 export const createWebgpuRenderer = async ({
   camera,
@@ -152,13 +156,13 @@ export const createWebgpuRenderer = async ({
   const frameValues = createFrameValues(camera, uniforms);
   frameValues.flatShading.value = costs.isFlat ? 1 : 0;
   frameValues.shadowTapsPerSide.value = costs.shadowTapsPerSide;
-  writeDetailFlags(detailSettingsOf(detail), frameValues);
 
   // The view's pass, and the mesher, which the march view has none of. The
   // mesher's pipelines and the instances' shapes serve the export too, whose
   // own pipelines are made at the first one.
   const passOptions = { bindGroup, bindGroupLayout, device, format };
   let bakePipelines = null;
+  let faceTextures = null; // `null`, too, where a query leaves out baking
   let instances = null;
   let mesherPipelines = null;
   let mesher = null;
@@ -181,12 +185,29 @@ export const createWebgpuRenderer = async ({
         uniformBuffer,
       });
       await traceShapes(device, instances);
+      const module = await createShaderModule(meshShaderWgsl, device, "mesh");
+      if (costs.isBaked) {
+        faceTextures = await createFaceTextures({
+          bindGroupLayout,
+          cakeLayout,
+          cakeOffset,
+          device,
+          faceBuffers: mesher.faceBuffers,
+          frameLayout,
+          level: detail,
+          meshes,
+          module,
+          uniformBuffer,
+        });
+      }
       pass = await createMeshPass({
         ...passOptions,
+        faceTextures,
         instances,
         isAntialiased: costs.isAntialiased,
         isShadowed: costs.shadowTapsPerSide > 0,
         meshes,
+        module,
         shadowMapSize: detailSettingsOf(detail).shadowMapSize,
       });
     }
@@ -197,11 +218,27 @@ export const createWebgpuRenderer = async ({
 
   const commandBuffers = [null]; // submitted each frame, its entry replaced
   let drawnDetail = detail;
+  const counts = {
+    bakeCount: 0,
+    liveFaceCount: 0,
+    remeshCount: 0,
+    triangleCount: 0,
+  };
+  const updateCounts = () => {
+    counts.bakeCount = faceTextures?.counts.bakeCount ?? 0;
+    counts.liveFaceCount = 0;
+    for (let index = 0; index < meshes.length; index++) {
+      const { face, isBaked, isDrawn } = meshes[index];
+      if (isDrawn && isBakedFace(face) && !isBaked) counts.liveFaceCount++;
+    }
+    counts.remeshCount = mesher.counts.remeshCount;
+    counts.triangleCount = mesher.counts.triangleCount;
+  };
 
   return {
-    counts: mesher === null ? NO_COUNTS : mesher.counts,
+    counts,
     dispose,
-    draw: () => {
+    draw: (deltaSeconds) => {
       scene.updateMatrixWorld();
       frameValues.viewProjectionMatrix.value
         .multiplyMatrices(DEPTH_REMAP_MATRIX, camera.projectionMatrix)
@@ -220,7 +257,13 @@ export const createWebgpuRenderer = async ({
       packUniforms(cakeFloats, cakeInts, cakeLayout, uniforms);
       device.queue.writeBuffer(uniformBuffer, 0, packed);
       const encoder = device.createCommandEncoder();
-      mesher?.update(encoder, cakeFloats, cakeInts, uniforms);
+      if (mesher !== null) {
+        mesher.update(encoder, cakeFloats, cakeInts, uniforms);
+        // After the mesher, whose vertices a bake reads, and before the
+        // passes, which draw from what it bakes.
+        faceTextures?.update(deltaSeconds, encoder, cakeFloats, cakeInts);
+        updateCounts();
+      }
       pass.draw(encoder, context.getCurrentTexture().createView());
       commandBuffers[0] = encoder.finish();
       device.queue.submit(commandBuffers);
@@ -253,11 +296,10 @@ export const createWebgpuRenderer = async ({
     setDetail: (level) => {
       if (level === drawnDetail || mesher === null) return;
       drawnDetail = level;
-      const settings = detailSettingsOf(level);
       resizeMeshes(device, level, meshes);
       mesher.rebind();
-      pass.resizeShadowMap(settings.shadowMapSize);
-      writeDetailFlags(settings, frameValues);
+      faceTextures?.resize(level);
+      pass.resizeShadowMap(detailSettingsOf(level).shadowMapSize);
     },
   };
 };
@@ -265,8 +307,8 @@ export const createWebgpuRenderer = async ({
 // Gives the values of FRAME_UNIFORM_TABLE, made once. The camera's matrices
 // and the material's uniforms are held by reference, so they are read live;
 // the flat arrays, the view projection matrix and the scatter's count of
-// cells are written each frame, the detail's two flags when it changes, and
-// the two costs left out for measuring once, at the start.
+// cells are written each frame, and the two costs left out for measuring
+// once, at the start.
 const createFrameValues = (camera, uniforms) => ({
   cameraProjectionMatrixInverse: { value: camera.projectionMatrixInverse },
   cameraWorldMatrix: { value: camera.matrixWorld },
@@ -274,14 +316,12 @@ const createFrameValues = (camera, uniforms) => ({
   directionalLightColors: { value: new Float32Array(16) },
   directionalLightDirections: { value: new Float32Array(16) },
   drawingBufferSize: { value: new Float32Array(2) },
-  fieldNormals: { value: 0 },
   flatShading: { value: 0 },
   grazingDim: uniforms.grazingDim,
   hemisphereDirection: { value: new Float32Array(3) },
   hemisphereGroundColor: { value: new Float32Array(3) },
   hemisphereSkyColor: { value: new Float32Array(3) },
   keyShadowMatrix: { value: new Float32Array(16) },
-  relief: { value: 0 },
   scatterHalfCells: { value: 0 },
   shadowTapsPerSide: { value: 0 },
   sheenTint: uniforms.sheenTint,
@@ -299,13 +339,6 @@ const reportTableDrift = () => {
   console.error(
     `CAKE_UNIFORM_TABLE lacks [${missing}] and wrongly has [${unknown}]`,
   );
-};
-
-// Writes the flags the mesh view's shader reads of a level of detail, from
-// detailSettingsOf().
-const writeDetailFlags = ({ fieldNormals, relief }, frameValues) => {
-  frameValues.fieldNormals.value = fieldNormals ? 1 : 0;
-  frameValues.relief.value = relief ? 1 : 0;
 };
 
 // Writes a light's colour times its intensity, in linear space.

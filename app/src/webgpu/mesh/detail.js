@@ -1,55 +1,58 @@
 /**
  * @fileoverview
- * What each level of the mesh view's detail sets: how fine the meshes and the
- * shadow map are, and how much of the field each pixel reads. Pure: it
- * touches no GPU, so Node can run it.
+ * What each level of the mesh view's detail sets: how fine the meshes, the
+ * faces' textures and the shadow map are. Pure: it touches no GPU, so Node can
+ * run it.
  */
 
 import { roundUpTo } from "../uniforms.js";
 
 // The settings of each level, all first guesses, to tune by eye. A coarser
-// grid costs less to trace and to draw. A pixel reads the field up to 14
-// times in surfaceOf() in shader.js with both flags on, up to 10 with
-// `relief` alone, and once with both off, as every level needs the material:
-// that one read says how far the pixel is from a pore's wall too, so the
-// lowest level still shows its pores, at no more reads.
+// grid costs less to trace and to draw, and smaller textures less to bake and
+// less memory: with their mipmaps, about 73 MB at `max`, 41 at `high`, 18 at
+// `medium` and 5 at `low`. No level changes how a pixel is shaded.
 const DETAIL_SETTINGS = {
   max: {
+    bakeScale: 1,
     gridScale: 1,
-    relief: true,
-    fieldNormals: true,
     shadowMapSize: 1024,
   },
   high: {
+    bakeScale: 0.75,
     gridScale: 0.75,
-    relief: true,
-    fieldNormals: true,
     shadowMapSize: 1024,
   },
   medium: {
+    bakeScale: 0.5,
     gridScale: 0.5,
-    relief: true,
-    fieldNormals: false,
     shadowMapSize: 512,
   },
   low: {
+    bakeScale: 0.25,
     gridScale: 0.3,
-    relief: false,
-    fieldNormals: false,
     shadowMapSize: 512,
   },
 };
 // A grid's columns and rows are multiples of this many cells.
 const GRID_STEP_CELLS = 4;
 
+/** #### Gives the size of a baked face's textures at a level of detail
+ * @param face A face, from `FACES` in faces.js, for which isBakedFace() is
+ *   true.
+ * @param level The level, as detailSettingsOf() takes it.
+ * @returns The `width` and `height`, in texels.
+ */
+export const bakeSizeOf = ({ texels: [width, height] }, level) => {
+  const { bakeScale } = DETAIL_SETTINGS[level];
+  return { width: bakeScale * width, height: bakeScale * height };
+};
+
 /** #### Gives what a level of detail sets
  * @param level The level, as `DETAIL_LEVELS` in src/scene/quality.js names
  *   them.
- * @returns `gridScale`, the share of its columns and rows a face keeps,
- *   unitless; `relief`, whether a pixel over a pore marches to the pore's
- *   wall, rather than guess its depth; `fieldNormals`, whether such a pixel,
- *   and any of a pitted surface, takes the field's normal in place of the
- *   mesh's; and `shadowMapSize`, in texels along each side.
+ * @returns `bakeScale`, the share of its texels each way a baked face keeps,
+ *   and `gridScale`, that of its columns and rows, both unitless; and
+ *   `shadowMapSize`, in texels along each side.
  */
 export const detailSettingsOf = (level) => DETAIL_SETTINGS[level];
 

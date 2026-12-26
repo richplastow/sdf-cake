@@ -397,11 +397,11 @@ let webgpuStart = null;
 let isExporting = false;
 let downloadUrl = null;
 // Which of its views the WebGPU engine draws, and what its canvas's
-// `data-detail`, `data-remesh-count` and `data-triangle-count` say, `null`
-// until written.
+// `data-detail` says, `null` until written, and its counts, such as
+// `data-remesh-count`, each with no entry until written.
 const webgpuView = viewOfQuery(location.search);
 let shownDetail = null;
-const shownCounts = { remeshCount: null, triangleCount: null };
+const shownCounts = {};
 
 // Light Mode lights the scene brighter and flatter than Dark Mode. The mode,
 // System, Light or Dark, is the one kept in `localStorage`, read here, before
@@ -1230,14 +1230,11 @@ const loadWebglShader = async () => {
 
 // Writes the WebGPU renderer's counts to its canvas, where they have changed.
 const showCounts = () => {
-  const { remeshCount, triangleCount } = webgpuRenderer.counts;
-  if (remeshCount !== shownCounts.remeshCount) {
-    shownCounts.remeshCount = remeshCount;
-    webgpuCanvas.dataset.remeshCount = remeshCount;
-  }
-  if (triangleCount !== shownCounts.triangleCount) {
-    shownCounts.triangleCount = triangleCount;
-    webgpuCanvas.dataset.triangleCount = triangleCount;
+  const { counts } = webgpuRenderer;
+  for (const name in counts) {
+    if (counts[name] === shownCounts[name]) continue;
+    shownCounts[name] = counts[name];
+    webgpuCanvas.dataset[name] = counts[name];
   }
 };
 
@@ -1784,7 +1781,16 @@ const renderFrame = (timestampMs) => {
   countFrame(deltaSeconds);
   if (engine === "webgpu") {
     webgpuRenderer.setDetail(quality.detail);
-    webgpuRenderer.draw();
+    webgpuRenderer.draw(deltaSeconds);
+    // A frame that bakes a face's textures is slow by design, and only once
+    // the cake comes to rest: judged, it would undo every raise.
+    if (
+      autoState !== null &&
+      autoEngine === "webgpu" &&
+      webgpuRenderer.counts.bakeCount !== shownCounts.bakeCount
+    ) {
+      autoControllers.webgpu.settle(autoState);
+    }
     showCounts();
     showDetail();
   } else if (engine === "webgl") {

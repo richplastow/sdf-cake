@@ -8,6 +8,7 @@
 
 import { indexCountOf, isSheet, VERTEX_BYTES } from "./faces.js";
 
+const FACE_GROUP = 2; // the group of a face's textures, as shader.js has it
 const FAR_DEPTH = 1; // the depth farthest from the light
 const SHADOW_FORMAT = "depth32float";
 // The least radius of the sphere the map is fitted to, in metres, so a page
@@ -165,12 +166,17 @@ export const createShadowMap = async ({
  * @param meshes The meshes, from createMeshes().
  * @param pass The GPURenderPassEncoder, its bind groups set.
  * @param pipelines Each mesh's pipeline, from pipelinesOfMeshes().
+ * @param bindGroups Each mesh's own bind group, for `FACE_GROUP`, `null` for a
+ *   mesh with none; or `null`, the default, where no pipeline takes one.
  */
-export const drawMeshes = (meshes, pass, pipelines) => {
+export const drawMeshes = (meshes, pass, pipelines, bindGroups = null) => {
   for (let index = 0; index < meshes.length; index++) {
     const { face, indexBuffer, isDrawn, vertexBuffer } = meshes[index];
     if (!isDrawn || pipelines[index] === null) continue;
     pass.setPipeline(pipelines[index]);
+    if (bindGroups !== null && bindGroups[index] !== null) {
+      pass.setBindGroup(FACE_GROUP, bindGroups[index]);
+    }
     pass.setVertexBuffer(0, vertexBuffer);
     pass.setIndexBuffer(indexBuffer, "uint32");
     pass.drawIndexed(indexCountOf(face));

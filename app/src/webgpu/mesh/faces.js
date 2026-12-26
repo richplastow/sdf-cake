@@ -47,12 +47,28 @@ const TRIANGLES_PER_CELL = 2;
  * - `isGlaze` marks the two faces of the glaze shell, the topping's own
  *   surface over the cake, traced and drawn only while isGlazed() says so.
  *   The faces of the stack are then traced with the topping hidden.
- * - The grids are those of the `max` level of detail, and first guesses, to
- *   tune by eye.
+ * - `texels` is the size, across and down, of the textures that a baked face's
+ *   shading is kept in, face-textures.js. The glaze shell has none.
+ * - The grids and the textures are those of the `max` level of detail, and
+ *   first guesses, to tune by eye.
  */
 export const FACES = [
-  { name: "top", part: "stack", columns: 384, rows: 128, made: "rays down" },
-  { name: "side", part: "stack", columns: 384, rows: 96, made: "rays inward" },
+  {
+    name: "top",
+    part: "stack",
+    columns: 384,
+    rows: 128,
+    made: "rays down",
+    texels: [2048, 512],
+  },
+  {
+    name: "side",
+    part: "stack",
+    columns: 384,
+    rows: 96,
+    made: "rays inward",
+    texels: [2048, 512],
+  },
   {
     name: "plateTop",
     part: "plate",
@@ -60,6 +76,7 @@ export const FACES = [
     rows: 96,
     leastRows: 48,
     made: "rays down",
+    texels: [2048, 512],
   },
   {
     name: "rim",
@@ -68,14 +85,23 @@ export const FACES = [
     rows: 16,
     leastRows: 16,
     made: "rays inward",
+    texels: [2048, 64],
   },
-  { name: "under", part: "plate", columns: 192, rows: 32, made: "rays up" },
+  {
+    name: "under",
+    part: "plate",
+    columns: 192,
+    rows: 32,
+    made: "rays up",
+    texels: [1024, 128],
+  },
   {
     name: "cutA",
     part: "stack",
     columns: 128,
     rows: 96,
     made: "sheet",
+    texels: [512, 512],
     wedgeSide: 1,
   },
   {
@@ -84,6 +110,7 @@ export const FACES = [
     columns: 128,
     rows: 96,
     made: "sheet",
+    texels: [512, 512],
     wedgeSide: -1,
   },
   {
@@ -114,6 +141,13 @@ export const indexBytesOf = (face) => indexCountOf(face) * INDEX_BYTES;
  */
 export const indexCountOf = ({ columns, rows }) =>
   columns * rows * INDICES_PER_CELL;
+
+/** #### Tells whether a face's shading is baked into textures
+ * - The glaze shell's is not: it reads no field, and what shows through it
+ *   depends on where it is seen from.
+ * @param face A face, from `FACES`.
+ */
+export const isBakedFace = ({ texels }) => texels !== undefined;
 
 /** #### Tells whether the topping is translucent enough to be a glaze shell
  * - Compares both numbers as f32s, so that it agrees with the mesher's WGSL.

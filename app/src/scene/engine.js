@@ -31,18 +31,24 @@ const DEFAULT_SHADOW_TAPS = 9;
  * - `shading=flat` shades every face as one grey material, lit as ever, and
  *   reads the cake's field for no pixel's material, pores or colour. The
  *   decorations and the glaze shell keep their own.
+ * - `shading=live` bakes no face into textures: a still cake is shaded from
+ *   its field in every frame, as a changing one is, with simpler pores, so
+ *   the frame rate says what the textures save. `shading=flat` bakes none
+ *   either.
  * - `shadow-taps` is how often a pixel reads the shadow map, 9, 4, 1 or 0:
  *   fewer give a harder edge, and 0 no shadow, and no shadow map drawn.
  * - Any other value is ignored, which leaves that cost in.
  * @param search The query string, as `location.search` gives it.
- * @returns `isAntialiased` and `isFlat`, booleans, and `shadowTapsPerSide`,
- *   the side of the square block of reads, 3, 2, 1 or 0.
+ * @returns `isAntialiased`, `isBaked` and `isFlat`, booleans, and
+ *   `shadowTapsPerSide`, the side of the square block of reads, 3, 2, 1 or 0.
  */
 export const costsOfQuery = (search) => {
   const params = new URLSearchParams(search);
+  const shading = params.get("shading");
   return {
     isAntialiased: params.get("samples") !== "1",
-    isFlat: params.get("shading") === "flat",
+    isBaked: shading !== "flat" && shading !== "live",
+    isFlat: shading === "flat",
     shadowTapsPerSide:
       SHADOW_TAPS_PER_SIDE[params.get("shadow-taps")] ??
       SHADOW_TAPS_PER_SIDE[DEFAULT_SHADOW_TAPS],

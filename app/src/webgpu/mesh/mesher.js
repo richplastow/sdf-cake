@@ -70,87 +70,26 @@ const FACE_UNIFORM_TABLE = [
   ["wedgeSide", "f32"],
 ];
 
-/** #### The mesher's WGSL, with its four compute entry points
- * - `traceMain` casts a face's rays and writes its vertices, and `glazeMain`
- *   those of a face of the glaze shell, each with the topping's thickness
- *   there; `indexMain` joins them into triangles, a cell at a time;
- *   `placeMain` places a sheet on its plane of the eaten wedge.
- * - The first three read a copy of the cake's uniforms with nothing eaten,
- *   and the last the live ones, both as `cake`.
+/** #### The WGSL of a face's uniforms, and the bound its grid spans
+ * - The mesher lays a face's grid over partBound(), and the mesh view's
+ *   shader finds a pixel's place on it again, to read the face's textures, so
+ *   the two share it.
+ * - Needs uniformsWgsl and the modules of src/webgpu/sdf/ beside it, and a
+ *   uniform variable `face`, a `FaceUniforms`, which each shader declares at a
+ *   group of its own.
  */
-const mesherWgsl = /* wgsl */ `
-${uniformsWgsl}
-${primitivesWgsl}
-${crumbWgsl}
-${plateWgsl}
-${layersWgsl}
-${toppingWgsl}
-${decorationsWgsl}
-${cakeWgsl}
-${traceWgsl}
+export const faceBoundWgsl = /* wgsl */ `
 ${structWgslOf("FaceUniforms", FACE_UNIFORM_TABLE)}
-
-  // A vertex, in the field's space: its position, in metres, then 1.0, or
-  // 0.0 where its ray missed; and its unit normal, then a spare number,
-  // 1.0, or, on the glaze shell, the topping's thickness there, in metres,
-  // and 0.0 where the shell is not the topping's surface.
-  struct Vertex {
-    position: vec4f,
-    normal: vec4f,
-  }
-
-  @group(1) @binding(0) var<uniform> face: FaceUniforms;
-  @group(1) @binding(1) var<storage, read_write> vertices: array<Vertex>;
-  @group(1) @binding(2) var<storage, read_write> indices: array<u32>;
 
   const MADE_RAYS_DOWN = ${MADE_IDS["rays down"]};
   const MADE_RAYS_INWARD = ${MADE_IDS["rays inward"]};
   const MADE_SHEET = ${MADE_IDS.sheet};
 
-  // The most two corners of a cell of the stack's side, and of its top, may
-  // lie apart along their rays, in metres: farther is a cliff, which the
-  // other of the two faces meshes face-on. Custard pie's flared foot steps
-  // 12.4 mm between the side's rows, and must be bridged. The honey cake's
-  // upper bread stands 10 to 15 mm above the lower one's edge, and must
-  // not be, or the top hangs a curtain over the honey between them.
-  const MESHER_CLIFF_METERS = 0.015;
-  const MESHER_TOP_CLIFF_METERS = 0.01;
-  // The same for a cell of the glaze shell's top that the shell's side
-  // meshes too: a steeper one hangs from the rim to a drip's shoulder, just
-  // in front of the side, and draws a dark tick over it.
-  const MESHER_GLAZE_TOP_CLIFF_METERS = 0.002;
   // The margin of the stack's bound, in metres, and the coat's bulge, as a
   // fraction of the topping's thickness, unitless, from
   // src/cake/resolve.js, which stackTopMeters() reads.
   const BOUND_MARGIN_METERS = ${toGlslFloat(BOUND_MARGIN_METERS)};
   const SKIRT_BULGE_PER_THICKNESS = ${toGlslFloat(SKIRT_BULGE_PER_THICKNESS)};
-  // How far outside the part's bound a ray starts, in metres.
-  const MESHER_MARGIN_METERS = 0.005;
-  const MESHER_MAX_STEPS = 64;
-  // How near a grazing ray must pass its face to be moved onto it, in
-  // metres; the steps that move it; and how near it must then lie.
-  const MESHER_SNAP_METERS = 0.001;
-  const MESHER_SNAP_STEPS = 3;
-  const MESHER_SNAP_EPSILON_METERS = 0.0005;
-  // How near the surface a ray must come to have landed, in metres, and so
-  // how high the mesh may float: at 0.2 mm the cake's top hid much of the
-  // flakes and sesame seeds, which stand about 0.5 mm above it.
-  const MESHER_SURFACE_EPSILON_METERS = 0.00005;
-  // The translucency above which the topping is glazed, unitless, from
-  // faces.js, and the most steps of the march that measures its thickness.
-  const GLAZE_MIN_TRANSLUCENCY = ${toGlslFloat(GLAZE_MIN_TRANSLUCENCY)};
-  const GLAZE_THICKNESS_STEPS = 8;
-  // The corners of a cell's two triangles, as cornersOf() numbers them.
-  const CELL_INDICES = array<i32, 6>(0, 1, 2, 2, 1, 3);
-  const VERTEX_SPARE = 1.0;
-
-  // A ray cast at a part, from outside its bound: its unit direction, how
-  // far it goes, in metres, and where it starts.
-  struct Ray {
-    direction: vec3f,
-    lengthMeters: f32,
-    origin: vec3f,
-  }
 
   // The top of the stack without its decorations, in metres: what
   // writeCakeBounds() in src/cake/resolve.js gives a cake with none. The
@@ -192,6 +131,80 @@ ${structWgslOf("FaceUniforms", FACE_UNIFORM_TABLE)}
       cake.stackBoundRadiusMeters,
       stackTopMeters()
     );
+  }
+`;
+
+/** #### The mesher's WGSL, with its four compute entry points
+ * - `traceMain` casts a face's rays and writes its vertices, and `glazeMain`
+ *   those of a face of the glaze shell, each with the topping's thickness
+ *   there; `indexMain` joins them into triangles, a cell at a time;
+ *   `placeMain` places a sheet on its plane of the eaten wedge.
+ * - The first three read a copy of the cake's uniforms with nothing eaten,
+ *   and the last the live ones, both as `cake`.
+ */
+const mesherWgsl = /* wgsl */ `
+${uniformsWgsl}
+${primitivesWgsl}
+${crumbWgsl}
+${plateWgsl}
+${layersWgsl}
+${toppingWgsl}
+${decorationsWgsl}
+${cakeWgsl}
+${traceWgsl}
+${faceBoundWgsl}
+
+  // A vertex, in the field's space: its position, in metres, then 1.0, or
+  // 0.0 where its ray missed; and its unit normal, then a spare number,
+  // 1.0, or, on the glaze shell, the topping's thickness there, in metres,
+  // and 0.0 where the shell is not the topping's surface.
+  struct Vertex {
+    position: vec4f,
+    normal: vec4f,
+  }
+
+  @group(1) @binding(0) var<uniform> face: FaceUniforms;
+  @group(1) @binding(1) var<storage, read_write> vertices: array<Vertex>;
+  @group(1) @binding(2) var<storage, read_write> indices: array<u32>;
+
+  // The most two corners of a cell of the stack's side, and of its top, may
+  // lie apart along their rays, in metres: farther is a cliff, which the
+  // other of the two faces meshes face-on. Custard pie's flared foot steps
+  // 12.4 mm between the side's rows, and must be bridged. The honey cake's
+  // upper bread stands 10 to 15 mm above the lower one's edge, and must
+  // not be, or the top hangs a curtain over the honey between them.
+  const MESHER_CLIFF_METERS = 0.015;
+  const MESHER_TOP_CLIFF_METERS = 0.01;
+  // The same for a cell of the glaze shell's top that the shell's side
+  // meshes too: a steeper one hangs from the rim to a drip's shoulder, just
+  // in front of the side, and draws a dark tick over it.
+  const MESHER_GLAZE_TOP_CLIFF_METERS = 0.002;
+  // How far outside the part's bound a ray starts, in metres.
+  const MESHER_MARGIN_METERS = 0.005;
+  const MESHER_MAX_STEPS = 64;
+  // How near a grazing ray must pass its face to be moved onto it, in
+  // metres; the steps that move it; and how near it must then lie.
+  const MESHER_SNAP_METERS = 0.001;
+  const MESHER_SNAP_STEPS = 3;
+  const MESHER_SNAP_EPSILON_METERS = 0.0005;
+  // How near the surface a ray must come to have landed, in metres, and so
+  // how high the mesh may float: at 0.2 mm the cake's top hid much of the
+  // flakes and sesame seeds, which stand about 0.5 mm above it.
+  const MESHER_SURFACE_EPSILON_METERS = 0.00005;
+  // The translucency above which the topping is glazed, unitless, from
+  // faces.js, and the most steps of the march that measures its thickness.
+  const GLAZE_MIN_TRANSLUCENCY = ${toGlslFloat(GLAZE_MIN_TRANSLUCENCY)};
+  const GLAZE_THICKNESS_STEPS = 8;
+  // The corners of a cell's two triangles, as cornersOf() numbers them.
+  const CELL_INDICES = array<i32, 6>(0, 1, 2, 2, 1, 3);
+  const VERTEX_SPARE = 1.0;
+
+  // A ray cast at a part, from outside its bound: its unit direction, how
+  // far it goes, in metres, and where it starts.
+  struct Ray {
+    direction: vec3f,
+    lengthMeters: f32,
+    origin: vec3f,
   }
 
   // The ray of a traced face's vertex. Its columns are angles about the Y
@@ -458,16 +471,49 @@ ${structWgslOf("FaceUniforms", FACE_UNIFORM_TABLE)}
  * @param level The level of detail, as detailSettingsOf() in detail.js takes
  *   it.
  * @returns One mesh for each of `FACES`, in its order: its `face`, with the
- *   level's grid, its `indexBuffer` and `vertexBuffer`, and `isDrawn` and
+ *   level's grid, its `indexBuffer` and `vertexBuffer`; `isDrawn` and
  *   `isGlazed`, which the mesher sets each frame: whether the mesh is drawn,
- *   and whether the topping is a glaze shell.
+ *   and whether the topping is a glaze shell; and `isBaked`, which
+ *   face-textures.js sets: whether it is drawn from its textures.
  */
 export const createMeshes = (device, level) =>
   FACES.map((face) => ({
     ...createGrid(device, face, level),
+    isBaked: false,
     isDrawn: false,
     isGlazed: false,
   }));
+
+/** #### Creates a copy of the cake's uniforms with nothing eaten
+ * - The stack is traced, and its traced faces' textures are baked, as if no
+ *   slice were eaten, so eating one needs neither.
+ * @param cakeLayout The layout of the `cake` struct, from layoutOf().
+ * @param device The device, from createDevice().
+ * @returns `buffer`, the GPUBuffer that holds it, and `write`, which takes the
+ *   packed cake uniforms as a Float32Array and copies them there with
+ *   `CUT_UNIFORMS` at 0. A write lands before any of its frame's passes runs,
+ *   wherever it falls among them, so write one copy at most once a frame.
+ */
+export const createUncutCake = (cakeLayout, device) => {
+  const buffer = device.createBuffer({
+    label: "uncut cake",
+    size: cakeLayout.size,
+    usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.UNIFORM,
+  });
+  const cutOffsets = cakeLayout.entries
+    .filter(({ name }) => CUT_UNIFORMS.includes(name))
+    .map(({ offset }) => offset);
+  const zero = new Float32Array(1);
+  return {
+    buffer,
+    write: (floats) => {
+      device.queue.writeBuffer(buffer, 0, floats);
+      for (let index = 0; index < cutOffsets.length; index++) {
+        device.queue.writeBuffer(buffer, cutOffsets[index], zero);
+      }
+    },
+  };
+};
 
 /** #### Gives every mesh the grid of a level of detail, its buffers empty
  * - Changes the meshes in place, as the passes hold them, and frees the
@@ -541,9 +587,10 @@ export const createMesherPipelines = async (device) => {
  * @returns `counts`, kept up to date: `remeshCount`, how many times the
  *   faces have been traced, and `triangleCount`, how many triangles are
  *   drawn, dropped ones included; `dispose`, which destroys the mesher's own
- *   buffers, though not its meshes'; `rebind`, which takes up the grids and the
- *   buffers resizeMeshes() has given the meshes, and has the next update
- *   trace every face afresh; and `update`, which takes a
+ *   buffers, though not its meshes'; `faceBuffers`, each face's uniform
+ *   buffer, a `FaceUniforms`, in the order of `meshes`; `rebind`, which takes
+ *   up the grids and the buffers resizeMeshes() has given the meshes, and has
+ *   the next update trace every face afresh; and `update`, which takes a
  *   GPUCommandEncoder, the packed cake uniforms as a Float32Array and an
  *   Int32Array, and the values they were packed from, says which meshes are
  *   drawn this frame, and encodes the work of any that are due.
@@ -565,11 +612,7 @@ export const createMesher = ({
     tracePipeline,
   } = pipelines;
 
-  const uncutBuffer = device.createBuffer({
-    label: "uncut cake",
-    size: cakeLayout.size,
-    usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.UNIFORM,
-  });
+  const uncut = createUncutCake(cakeLayout, device);
   const createCakeBindGroup = (buffer, offset) =>
     device.createBindGroup({
       entries: [
@@ -578,7 +621,7 @@ export const createMesher = ({
       layout: cakeBindGroupLayout,
     });
   const liveCake = createCakeBindGroup(uniformBuffer, cakeOffset);
-  const uncutCake = createCakeBindGroup(uncutBuffer, 0);
+  const uncutCake = createCakeBindGroup(uncut.buffer, 0);
   // Each face's uniform buffer is made once, and written again when its grid
   // changes; its bind group is made afresh, as its mesh's buffers are new.
   const faceLayout = layoutOf(FACE_UNIFORM_TABLE);
@@ -609,13 +652,11 @@ export const createMesher = ({
       .map(({ name }) => name)
       .filter((name) => !NON_SHAPE_UNIFORMS.includes(name)),
   );
-  const cutOffsets = cakeLayout.entries
-    .filter(({ name }) => CUT_UNIFORMS.includes(name))
-    .map(({ offset }) => offset);
-  const zero = new Float32Array(1);
   // The uniforms the faces were last traced from, and the sheets last placed
   // from, each as floats and as integers.
-  const tracedFloats = new Float32Array(cakeLayout.size / zero.byteLength);
+  const tracedFloats = new Float32Array(
+    cakeLayout.size / Float32Array.BYTES_PER_ELEMENT,
+  );
   const tracedInts = new Int32Array(tracedFloats.buffer);
   const placedFloats = new Float32Array(tracedFloats.length);
   const placedInts = new Int32Array(placedFloats.buffer);
@@ -657,9 +698,10 @@ export const createMesher = ({
   return {
     counts,
     dispose: () => {
-      uncutBuffer.destroy();
+      uncut.buffer.destroy();
       for (const faceBuffer of faceBuffers) faceBuffer.destroy();
     },
+    faceBuffers,
     rebind: () => {
       faceBindGroups = meshes.map(bindFace);
       hasStarted = false;
@@ -709,10 +751,7 @@ export const createMesher = ({
         hasStarted = true;
         wasGlazed = isGlazedNow;
         tracedFloats.set(floats);
-        device.queue.writeBuffer(uncutBuffer, 0, tracedFloats);
-        for (let index = 0; index < cutOffsets.length; index++) {
-          device.queue.writeBuffer(uncutBuffer, cutOffsets[index], zero);
-        }
+        uncut.write(tracedFloats);
       }
       if (!hasPart) return;
       if (isShapeDue) counts.remeshCount++;

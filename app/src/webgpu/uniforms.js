@@ -103,6 +103,26 @@ export const CAKE_UNIFORM_TABLE = [
  */
 export const CUT_UNIFORMS = ["biteShare", "eatenAngleRadians"];
 
+/** #### The cake's uniforms that no baked face's shading reads
+ * - Only the decorations, the scatter and the flames read them, which are
+ *   drawn live, so a change to one leaves every face's textures as they are.
+ *   `CUT_UNIFORMS` are not among them, as the cut faces read those.
+ */
+export const NON_BAKE_UNIFORMS = [
+  "decorationCount",
+  "decorationKinds",
+  "decorationLooks",
+  "decorationPlacements",
+  "decorationTurns",
+  "flameSeconds",
+  "scatterCellMeters",
+  "scatterColor",
+  "scatterKind",
+  "scatterScale",
+  "scatterShower",
+  "stackBoundTopMeters",
+];
+
 /** #### The cake's uniforms whose change needs no meshing
  * - The cut is made per pixel, a colour is read per pixel, and the
  *   decorations, the scatter and the flames are meshes of their own, placed
@@ -112,22 +132,11 @@ export const CUT_UNIFORMS = ["biteShare", "eatenAngleRadians"];
  */
 export const NON_SHAPE_UNIFORMS = [
   ...CUT_UNIFORMS,
-  "decorationCount",
-  "decorationKinds",
-  "decorationLooks",
-  "decorationPlacements",
-  "decorationTurns",
-  "flameSeconds",
+  ...NON_BAKE_UNIFORMS,
   "layerColors",
   "plateAccentColor",
   "plateColor",
-  "scatterCellMeters",
-  "scatterColor",
-  "scatterKind",
-  "scatterScale",
-  "scatterShower",
   "spongeShadeTint",
-  "stackBoundTopMeters",
   "toppingColor",
 ];
 
@@ -140,8 +149,6 @@ export const NON_SHAPE_UNIFORMS = [
  *   WebGPU's depth, 0 at the near plane to 1 at the far. `keyShadowMatrix`
  *   takes one to the clip space of the shadow map, seen from the key light,
  *   whose depth is 0 nearest the light.
- * - `fieldNormals` and `relief` are the mesh view's detail, each 1 for on or 0
- *   for off, as detailSettingsOf() in mesh/detail.js gives them.
  * - `flatShading`, 1 for on or 0 for off, and `shadowTapsPerSide`, 3, 2, 1 or
  *   0, are the mesh view's costs left out for measuring, as costsOfQuery() in
  *   src/scene/engine.js gives them.
@@ -164,9 +171,7 @@ export const FRAME_UNIFORM_TABLE = [
   ["colorSchemeBlend", "f32"],
   ["grazingDim", "f32"],
   ["viewportAspect", "f32"],
-  ["fieldNormals", "i32"],
   ["flatShading", "i32"],
-  ["relief", "i32"],
   ["scatterHalfCells", "i32"],
   ["shadowTapsPerSide", "i32"],
 ];

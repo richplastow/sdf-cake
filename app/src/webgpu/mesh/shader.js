@@ -21,6 +21,7 @@ import { uniformsWgsl } from "../uniforms.js";
 import { CUT_EDGE_EPSILON_METERS } from "./faces.js";
 import { glazeWgsl } from "./glaze.js";
 import { instancesWgsl } from "./instances.js";
+import { faceBoundWgsl } from "./mesher.js";
 
 /** #### The mesh view's WGSL, with its vertex and fragment entry points
  * - `emptyVertexMain` and `emptyFragmentMain` draw what shows where there is
@@ -34,13 +35,16 @@ import { instancesWgsl } from "./instances.js";
  * - `plateFragmentMain`, `stackFragmentMain` and, beneath the glaze shell,
  *   `beneathFragmentMain` draw the colour of the pixels whose depth is left.
  *   The last reads the field with the topping hidden, as its faces were
- *   traced. A pixel over a pore is shaded at the pore's wall, with the
- *   field's normal and the crumb's occlusion; one of a surface with no pores
- *   keeps the mesh's point and normal. A lower detail leaves the field's
- *   normals out, by `frame.fieldNormals`, and the lowest guesses the pores'
- *   depth and occlusion from its one read, by `frame.relief`, so that a
- *   change of level never makes the pores come and go. The key light's
- *   shadow is read from the shadow map, at group 1.
+ *   traced. They read the field once a pixel, for its material, and guess a
+ *   pore's depth and occlusion from that read. The key light's shadow is
+ *   read from the shadow map, at group 1.
+ * - `bakedFragmentMain` draws the colour of a face that is baked, from its
+ *   textures, at group 2. `plateBakeMain`, `stackBakeMain` and
+ *   `beneathBakeMain`, with `bakeVertexMain`, fill those, a texel at a time,
+ *   from the face's vertices, at a group 1 of their own. There a texel over
+ *   a pore is shaded at the pore's floor, with the field's normal and the
+ *   crumb's occlusion; one of a surface with no pores keeps the mesh's point
+ *   and normal. face-textures.js runs them.
  * - Two costs can be left out, to measure them, as costsOfQuery() in
  *   src/scene/engine.js sets out: `frame.flatShading` shades every face as
  *   one grey material and reads no field, and `frame.shadowTapsPerSide`
@@ -63,6 +67,7 @@ ${surfaceWgsl}
 ${outputWgsl}
 ${instancesWgsl}
 ${glazeWgsl}
+${faceBoundWgsl}
 
   // How far outside the cake a cut face's pixel may lie, in metres, and
   // still be drawn, from faces.js.
@@ -97,6 +102,9 @@ ${glazeWgsl}
   const SHADOW_SLOPE_BIAS_METERS = 0.004;
   // How far apart the reads that soften a shadow's edge lie, in texels.
   const SHADOW_FILTER_TEXELS = 1.5;
+  // How far from the Y axis a point must lie to have an angle about it, in
+  // metres.
+  const AXIS_EPSILON_METERS = 0.000001;
   // The albedo, linear, of every face while frame.flatShading is on: a mid
   // grey, so the lighting and the shadow still show.
   const FLAT_ALBEDO = vec3f(0.5);
@@ -105,6 +113,24 @@ ${glazeWgsl}
   // draws the colour.
   @group(1) @binding(0) var shadowMap: texture_depth_2d;
   @group(1) @binding(1) var shadowSampler: sampler_comparison;
+
+  // A baked face's uniforms and its textures, each as BakeOutput says, bound
+  // for its own draw alone.
+  @group(2) @binding(0) var<uniform> face: FaceUniforms;
+  @group(2) @binding(1) var faceColor: texture_2d<f32>;
+  @group(2) @binding(2) var faceNormal: texture_2d<f32>;
+  @group(2) @binding(3) var faceFinish: texture_2d<f32>;
+  @group(2) @binding(4) var faceSampler: sampler;
+
+  // The face whose textures a bake fills, and its vertices, as the mesher
+  // wrote them, bound in the shadow map's place, which a bake does not read.
+  struct BakeVertex {
+    position: vec4f,
+    normal: vec4f,
+  }
+
+  @group(1) @binding(0) var<uniform> bakeFace: FaceUniforms;
+  @group(1) @binding(1) var<storage, read> bakeVertices: array<BakeVertex>;
 
   struct EmptyVertexOutput {
     @builtin(position) position: vec4f,
@@ -222,30 +248,313 @@ ${glazeWgsl}
     return faceColorOf(input, false, HIDE_TOPPING_AND_DECORATIONS);
   }
 
-  // The colour of a pixel of a face of the plate, or of the stack, with what
-  // hidden names left out of the stack's field. With frame.flatShading on it
-  // reads no field: the pixel keeps the mesh's point and normal, and is
-  // shaded as the topping's material, whose every property is a uniform, in
-  // FLAT_ALBEDO.
+  // Draws a face of either part from its textures, and reads no field: for a
+  // face that is baked, while the cake stands still.
+  @fragment
+  fn bakedFragmentMain(input: FaceVertexOutput) -> @location(0) vec4f {
+    let place =
+      texturePlaceOf(input.point, dpdx(input.point), dpdy(input.point));
+    let color = textureSampleGrad(
+      faceColor, faceSampler, place.uv, place.uvPerX, place.uvPerY
+    );
+    let normal = textureSampleGrad(
+      faceNormal, faceSampler, place.uv, place.uvPerX, place.uvPerY
+    );
+    let finish = textureSampleGrad(
+      faceFinish, faceSampler, place.uv, place.uvPerX, place.uvPerY
+    );
+    // Material ids do not mix, so the nearest texel's is taken, unblended. A
+    // place across wraps by hand, as the sampler wraps it: a sheet's never
+    // passes either end by more than rounding.
+    let size = vec2i(textureDimensions(faceNormal));
+    let texel = vec2i(floor(place.uv * vec2f(size)));
+    let materialId = textureLoad(
+      faceNormal,
+      vec2i(
+        ((texel.x % size.x) + size.x) % size.x,
+        clamp(texel.y, 0, size.y - 1)
+      ),
+      0
+    ).w;
+    return materialColorOf(
+      input,
+      FaceMaterial(
+        color.rgb,
+        normalize(input.normal),
+        materialId,
+        color.a,
+        input.point,
+        finish.y,
+        finish.x,
+        normalize(normal.xyz)
+      )
+    );
+  }
+
+  // The three textures of a face, as one texel of each: what faceMaterialOf()
+  // gives, less the point and the mesh's normal, which the pixel has. The
+  // colour is linear here, and its target encodes it.
+  struct BakeOutput {
+    @location(0) colorAndOcclusion: vec4f,
+    @location(1) normalAndMaterialId: vec4f,
+    @location(2) roughnessAndPoreShare: vec2f,
+  }
+
+  // A texel's place across and down its face's textures, 0.0 to 1.0.
+  struct BakeVertexOutput {
+    @builtin(position) position: vec4f,
+    @location(0) uv: vec2f,
+  }
+
+  // One triangle that covers the textures, whose v runs down.
+  @vertex
+  fn bakeVertexMain(@builtin(vertex_index) index: u32) -> BakeVertexOutput {
+    let uv =
+      vec2f(select(0.0, 2.0, index == 1u), select(0.0, 2.0, index == 2u));
+    return BakeVertexOutput(
+      vec4f(2.0 * uv.x - 1.0, 1.0 - 2.0 * uv.y, 0.0, 1.0),
+      uv
+    );
+  }
+
+  // The bakes keep the parts apart, as the colour's shaders above do.
+  @fragment
+  fn plateBakeMain(input: BakeVertexOutput) -> BakeOutput {
+    return bakeOutputOf(HIDE_DECORATIONS, true, input.uv);
+  }
+
+  // The stack's traced faces and the sheets.
+  @fragment
+  fn stackBakeMain(input: BakeVertexOutput) -> BakeOutput {
+    return bakeOutputOf(HIDE_DECORATIONS, false, input.uv);
+  }
+
+  // The stack's traced faces while the topping is a glaze shell.
+  @fragment
+  fn beneathBakeMain(input: BakeVertexOutput) -> BakeOutput {
+    return bakeOutputOf(HIDE_TOPPING_AND_DECORATIONS, false, input.uv);
+  }
+
+  // Shades a texel as a live pixel is shaded, but in full, as a still cake
+  // pays for it once, and with its march into a pore going along the mesh's
+  // normal, not the line of sight: a texture is seen from every side.
+  fn bakeOutputOf(hidden: i32, isPlate: bool, uv: vec2f) -> BakeOutput {
+    let start = bakeStartOf(uv);
+    let normal = normalize(start[1].xyz);
+    let material = faceMaterialOf(
+      -normal,
+      true,
+      hidden,
+      isPlate,
+      normal,
+      true,
+      start[0].xyz
+    );
+    return BakeOutput(
+      vec4f(material.albedo, material.occlusion),
+      vec4f(material.shadingNormal, material.materialId),
+      vec2f(material.roughness, material.poreShare)
+    );
+  }
+
+  // The mesh's point, then its normal, at a place on a face's textures:
+  // between the four vertices of the cell it falls in, or the valid ones
+  // among them. Where none is, no triangle is drawn, but a filter or a mipmap
+  // would spread the hole over the face's edge, so it takes the nearest row
+  // of its columns that has a valid one.
+  fn bakeStartOf(uv: vec2f) -> mat2x4f {
+    let place = uv * vec2f(f32(bakeFace.columns), f32(bakeFace.rows));
+    let column = min(i32(place.x), bakeFace.columns - 1);
+    let row = min(i32(place.y), bakeFace.rows - 1);
+    let across = place.x - f32(column);
+    let down = place.y - f32(row);
+    var sum = bakeRowOf(across, column, row) * (1.0 - down) +
+      bakeRowOf(across, column, row + 1) * down;
+    for (var offset = 1; offset <= bakeFace.rows; offset++) {
+      if (sum[0].w > 0.0) { break; }
+      sum = bakeRowOf(across, column, row - offset);
+      if (sum[0].w > 0.0) { break; }
+      sum = bakeRowOf(across, column, row + 1 + offset);
+    }
+    // A face with no valid vertex in these columns draws nothing there.
+    if (sum[0].w <= 0.0) {
+      return mat2x4f(vec4f(0.0), vec4f(0.0, 1.0, 0.0, 0.0));
+    }
+    return sum * (1.0 / sum[0].w);
+  }
+
+  // Two neighbours in a row of a face's vertices, weighted by how near the
+  // place across is to each: their points summed, with the valid ones'
+  // weights, then their normals. A row the face lacks sums to 0.0.
+  fn bakeRowOf(across: f32, column: i32, row: i32) -> mat2x4f {
+    if (row < 0 || row > bakeFace.rows) {
+      return mat2x4f(vec4f(0.0), vec4f(0.0));
+    }
+    // As the mesher's vertexIndexOf(): a traced face's last column is its
+    // first again.
+    let isPlaced = bakeFace.made == MADE_SHEET;
+    let stride = bakeFace.columns + select(0, 1, isPlaced);
+    let next = select((column + 1) % bakeFace.columns, column + 1, isPlaced);
+    let near = bakeVertices[row * stride + column];
+    let far = bakeVertices[row * stride + next];
+    let nearWeight = select(0.0, 1.0 - across, near.position.w > 0.5);
+    let farWeight = select(0.0, across, far.position.w > 0.5);
+    return mat2x4f(near.position, near.normal) * nearWeight +
+      mat2x4f(far.position, far.normal) * farWeight;
+  }
+
+  // Where a pixel finds its texel: its place across and down its face's
+  // textures, and how far that moves from a pixel to the next, right and
+  // down, which picks the mipmap.
+  struct TexturePlace {
+    uv: vec2f,
+    uvPerX: vec2f,
+    uvPerY: vec2f,
+  }
+
+  // The place of a point of the face on its textures, by its grid's own
+  // parameters, as the mesher's rayOf() and placeMain() lay them. The point
+  // moves by perX and perY from a pixel to the next, in metres. The place
+  // moves by that times its own gradient, not by dpdx() of itself, which
+  // would leap where the angle wraps, and draw a line of the least mipmap
+  // down the cake.
+  fn texturePlaceOf(point: vec3f, perX: vec3f, perY: vec3f) -> TexturePlace {
+    let bound = partBound();
+    let isInward = face.made == MADE_RAYS_INWARD;
+    // Heights run up the bound, but for the stack's rays, from the plate's top.
+    let bottom = select(bound.x, 0.0, isInward && face.isPlate == 0);
+    let heightScale = 1.0 / (bound.z - bottom);
+    let height = (point.y - bottom) * heightScale;
+    if (face.made == MADE_SHEET) {
+      // The distance along the sheet's plane, which leaves out the tear that
+      // moved the point off it.
+      let angle = 0.5 * face.wedgeSide * cake.eatenAngleRadians;
+      let outward = vec2f(cos(angle), sin(angle)) / bound.y;
+      return TexturePlace(
+        vec2f(dot(point.xz, outward), height),
+        vec2f(dot(perX.xz, outward), perX.y * heightScale),
+        vec2f(dot(perY.xz, outward), perY.y * heightScale)
+      );
+    }
+    // On the axis the angle is undefined, and its gradient infinite.
+    let xz = select(
+      vec2f(AXIS_EPSILON_METERS, 0.0),
+      point.xz,
+      length(point.xz) > AXIS_EPSILON_METERS
+    );
+    let radius = length(xz);
+    let turn = vec2f(-xz.y, xz.x) / (2.0 * PI * radius * radius);
+    let turns = atan2(xz.y, xz.x) / (2.0 * PI);
+    if (isInward) {
+      return TexturePlace(
+        vec2f(turns, height),
+        vec2f(dot(perX.xz, turn), perX.y * heightScale),
+        vec2f(dot(perY.xz, turn), perY.y * heightScale)
+      );
+    }
+    let outward = xz / (radius * bound.y);
+    return TexturePlace(
+      vec2f(turns, radius / bound.y),
+      vec2f(dot(perX.xz, turn), dot(perX.xz, outward)),
+      vec2f(dot(perY.xz, turn), dot(perY.xz, outward))
+    );
+  }
+
+  // What a point of a face is shaded with, but for the light and the viewer:
+  // its albedo, linear; the mesh's or the field's unit normal, as
+  // shadeMaterialAt() takes a geometric one; its material; its cavity's
+  // occlusion; where it lies; the share of the key light a pore keeps at its
+  // depth, which the shadow map is too coarse to say; its roughness; and its
+  // unit normal with a plate's bumps.
+  struct FaceMaterial {
+    albedo: vec3f,
+    geometricNormal: vec3f,
+    materialId: f32,
+    occlusion: f32,
+    point: vec3f,
+    poreShare: f32,
+    roughness: f32,
+    shadingNormal: vec3f,
+  }
+
+  // The colour of a live pixel of a face of the plate, or of the stack, with
+  // what hidden names left out of the stack's field, in one read of it: a
+  // live face is one that is changing, for about three seconds, where a frame
+  // must be cheap at every level of detail and its pores are hard to see.
+  // With frame.flatShading on it reads none: the pixel keeps the mesh's point
+  // and normal, and is shaded as the topping's material, whose every property
+  // is a uniform, in FLAT_ALBEDO.
   fn faceColorOf(
     input: FaceVertexOutput,
     isPlate: bool,
     hidden: i32
   ) -> vec4f {
     let viewer = frame.cameraWorldMatrix[3].xyz; // the camera's place
-    let direction = normalize(input.point - viewer);
-    let isFlat = frame.flatShading == 1;
-    var surface = Surface(
-      0.0,
-      false,
+    let normal = normalize(input.normal);
+    var material = FaceMaterial(
+      FLAT_ALBEDO,
+      normal,
       MATERIAL_TOPPING,
-      normalize(input.normal),
-      input.point
+      1.0,
+      input.point,
+      1.0,
+      cake.toppingRoughness,
+      normal
     );
-    if (!isFlat) {
-      surface =
-        surfaceOf(direction, hidden, isPlate, surface.normal, input.point);
+    if (frame.flatShading != 1) {
+      material = faceMaterialOf(
+        normalize(input.point - viewer),
+        false,
+        hidden,
+        isPlate,
+        normal,
+        false,
+        input.point
+      );
     }
+    return materialColorOf(input, material);
+  }
+
+  // The colour of a pixel of a face, given its material.
+  fn materialColorOf(input: FaceVertexOutput, material: FaceMaterial) -> vec4f {
+    let viewer = frame.cameraWorldMatrix[3].xyz; // the camera's place
+    let outgoingLight = totalOf(
+      shadeMaterialAt(
+        material.materialId,
+        material.geometricNormal,
+        material.shadingNormal,
+        material.point,
+        normalize(viewer - input.point),
+        keyShareAt(material.geometricNormal, material.point) *
+          material.poreShare,
+        material.occlusion,
+        material.albedo,
+        material.roughness
+      )
+    );
+    return outputColorOf(outgoingLight, input.ndc, input.position.xy);
+  }
+
+  // The material the detailed field gives a point of the smooth mesh, seen
+  // along the direction, with surfaceOf()'s fieldNormals and relief.
+  fn faceMaterialOf(
+    direction: vec3f,
+    fieldNormals: bool,
+    hidden: i32,
+    isPlate: bool,
+    meshNormal: vec3f,
+    relief: bool,
+    start: vec3f
+  ) -> FaceMaterial {
+    let surface = surfaceOf(
+      direction,
+      fieldNormals,
+      hidden,
+      isPlate,
+      meshNormal,
+      relief,
+      start
+    );
     var occlusion = 1.0; // as it is all over the smooth surface
     if (surface.isRelief) {
       occlusion = cavityOcclusionAt(
@@ -261,31 +570,26 @@ ${glazeWgsl}
       RELIEF_SHADOW_END_METERS,
       surface.depthMeters
     );
-    // As shadeAt() finds the albedo, and a worn metal plate's wear.
-    var albedo = FLAT_ALBEDO;
+    // As shadeAt() finds a worn metal plate's wear.
     var plateWear = vec3f(0.0);
-    if (!isFlat) {
-      if (
-        abs(surface.materialId - MATERIAL_PLATE) < 0.5 &&
-        isPlateTexture(PLATE_TEXTURE_WORN_METAL)
-      ) {
+    var shadingNormal = surface.normal;
+    if (abs(surface.materialId - MATERIAL_PLATE) < 0.5) {
+      if (isPlateTexture(PLATE_TEXTURE_WORN_METAL)) {
         plateWear = plateWearAt(surface.point);
       }
-      albedo = cakeAlbedoOf(surface.materialId, plateWear, surface.point);
+      shadingNormal =
+        plateBumpNormal(surface.normal, surface.point, plateWear);
     }
-    let outgoingLight = totalOf(
-      shadeAlbedoAt(
-        surface.materialId,
-        surface.normal,
-        surface.point,
-        -direction,
-        keyShareAt(surface.normal, surface.point) * poreShare,
-        occlusion,
-        albedo,
-        plateWear
-      )
+    return FaceMaterial(
+      cakeAlbedoOf(surface.materialId, plateWear, surface.point),
+      surface.normal,
+      surface.materialId,
+      occlusion,
+      surface.point,
+      poreShare,
+      cakeRoughnessOf(surface.materialId, plateWear, surface.point),
+      shadingNormal
     );
-    return outputColorOf(outgoingLight, input.ndc, input.position.xy);
   }
 
   // The surface a pixel of the smooth mesh shows. Where the pixel floats
@@ -300,16 +604,18 @@ ${glazeWgsl}
   // four; then the depth's. A GPU's compiler pastes the whole field in at
   // each call written, so one call keeps the shader small.
   //
-  // A lower detail makes fewer. With frame.fieldNormals off the normal's four
-  // are left out and the mesh's normal stays; with frame.relief off no pixel
-  // marches. With both off each pixel makes one read, for its material, and
-  // that read's distance, to a pore's nearest wall, gives a guess of the
-  // pore's depth, to which the pixel is moved.
+  // A bake makes them all, and a live pixel only the first. With fieldNormals
+  // off the normal's four are left out and the mesh's normal stays; with
+  // relief off no pixel marches. With both off each pixel makes one read, for
+  // its material, and that read's distance, to a pore's nearest wall, gives a
+  // guess of the pore's depth, to which the pixel is moved.
   fn surfaceOf(
     direction: vec3f,
+    fieldNormals: bool,
     hidden: i32,
     isPlate: bool,
     meshNormal: vec3f,
+    relief: bool,
     start: vec3f
   ) -> Surface {
     var surface = Surface(0.0, false, 0.0, meshNormal, start);
@@ -319,7 +625,6 @@ ${glazeWgsl}
     // Which read it is on: -1 for the march's, 0 to 3 for the normal's
     // corners, and 4 for the depth's.
     var stage = -1;
-    let hasFieldNormals = frame.fieldNormals == 1;
     for (var i = 0; i < SURFACE_MAX_READS; i++) {
       let corner = 2.0 * vec3f(
         f32(((stage + 3) >> 1) & 1),
@@ -335,11 +640,9 @@ ${glazeWgsl}
         surface.materialId = field.y;
         if (i == 0) {
           let isPitted = isPittedAt(field.y);
-          surface.isRelief = frame.relief == 1 && field.x >=
+          surface.isRelief = relief && field.x >=
             select(RELIEF_START_METERS, SURFACE_EPSILON_METERS, isPitted);
-          if (
-            frame.relief == 0 && isPitted && field.x >= SURFACE_EPSILON_METERS
-          ) {
+          if (!relief && isPitted && field.x >= SURFACE_EPSILON_METERS) {
             // Counted from the threshold, so that a pore's rim fades in.
             surface.depthMeters = min(
               PORE_DEPTH_PER_DISTANCE * (field.x - SURFACE_EPSILON_METERS),
@@ -347,7 +650,7 @@ ${glazeWgsl}
             );
             surface.point -= meshNormal * surface.depthMeters;
           }
-          if (!surface.isRelief && !(isPitted && hasFieldNormals)) { break; }
+          if (!surface.isRelief && !(isPitted && fieldNormals)) { break; }
           stepFactor = marchStepFactor();
         }
         if (
@@ -356,7 +659,7 @@ ${glazeWgsl}
           alongMeters >= RELIEF_MAX_METERS ||
           i == RELIEF_MAX_STEPS
         ) {
-          stage = select(4, 0, hasFieldNormals);
+          stage = select(4, 0, fieldNormals);
         } else {
           alongMeters =
             min(alongMeters + stepFactor * field.x, RELIEF_MAX_METERS);

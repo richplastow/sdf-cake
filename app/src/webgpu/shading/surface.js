@@ -4,8 +4,11 @@
  *   occlusionAt(), which walk the field and so live in
  *   src/webgpu/march/trace.js. The caller works those two terms out, and
  *   shadeAt() takes them as numbers.
- * - shadeAt()'s body is in shadeAlbedoAt(), which takes the albedo too, for
- *   a decoration drawn as a mesh, which knows its own.
+ * - shadeAt()'s body is in two steps the GLSL has not: shadeAlbedoAt(),
+ *   which takes the albedo too, for a decoration drawn as a mesh, which knows
+ *   its own; and shadeMaterialAt(), which takes every property that varies
+ *   across a surface, for a face drawn from textures of them, so that it
+ *   reads no field.
  * - Lighting is done in world space, where `frame` keeps the lights, not in
  *   view space, where Three.js does: only the angles between directions
  *   matter, and those are the same in both.
@@ -148,7 +151,8 @@ export const surfaceWgsl = /* wgsl */ `
   // The light shadeAt() gives, for a caller that knows the point's albedo,
   // linear and before any cavity warms it, and a worn metal plate's
   // plateWear, vec3f(0.0) for anything else. For a decoration it reads
-  // neither the cake's field nor the scatter.
+  // neither the cake's field nor the scatter. A plate's normal is bent by
+  // its texture's bumps, for all but the terms that want the geometry.
   fn shadeAlbedoAt(
     materialId: f32,
     normal: vec3f,
@@ -158,6 +162,39 @@ export const surfaceWgsl = /* wgsl */ `
     cavityOcclusion: f32,
     plainAlbedo: vec3f,
     plateWear: vec3f
+  ) -> ReflectedLight {
+    var shadingNormal = normal;
+    if (abs(materialId - MATERIAL_PLATE) < 0.5) {
+      shadingNormal = plateBumpNormal(normal, point, plateWear);
+    }
+    return shadeMaterialAt(
+      materialId,
+      normal,
+      shadingNormal,
+      point,
+      toViewer,
+      keyShare,
+      cavityOcclusion,
+      plainAlbedo,
+      cakeRoughnessOf(materialId, plateWear, point)
+    );
+  }
+
+  // The light shadeAlbedoAt() gives, for a caller that knows the point's
+  // roughness and its normal too, so it reads neither the cake's field nor a
+  // plate's texture. The geometric normal says whether the surface faces the
+  // key light, and how much of the plate's bounce it takes, and every other
+  // term takes the shading normal. Both are unit vectors.
+  fn shadeMaterialAt(
+    materialId: f32,
+    geometricNormal: vec3f,
+    shadingNormal: vec3f,
+    point: vec3f,
+    toViewer: vec3f,
+    keyShare: f32,
+    cavityOcclusion: f32,
+    plainAlbedo: vec3f,
+    roughness: f32
   ) -> ReflectedLight {
     // A holed layer's cavities: their occlusion, faded in with the hole
     // strength up to AO_FADE_STRENGTH, warms the albedo by its depth, and
@@ -194,11 +231,7 @@ export const surfaceWgsl = /* wgsl */ `
     material.diffuseColor = albedo;
     material.diffuseContribution = albedo * (1.0 - metalness);
     material.metalness = metalness;
-    material.roughness = clamp(
-      cakeRoughnessOf(materialId, plateWear, point),
-      MIN_ROUGHNESS,
-      1.0
-    );
+    material.roughness = clamp(roughness, MIN_ROUGHNESS, 1.0);
     material.specularColor = DIELECTRIC_SPECULAR_COLOR;
     material.specularColorBlended = mix(
       DIELECTRIC_SPECULAR_COLOR,
@@ -206,11 +239,6 @@ export const surfaceWgsl = /* wgsl */ `
       metalness
     );
     material.specularF90 = 1.0;
-
-    var shadingNormal = normal;
-    if (abs(materialId - MATERIAL_PLATE) < 0.5) {
-      shadingNormal = plateBumpNormal(normal, point, plateWear);
-    }
 
     // The multiple-scattering terms, as Three.js's lights_fragment_begin
     // fills them under STANDARD, with dfgApprox() for its lookup texture.
@@ -250,7 +278,7 @@ export const surfaceWgsl = /* wgsl */ `
       var share = backShare * rimFilter;
       if (i >= 2) { share = vec3f(metalness); }
       if (i == 0) {
-        let isLit = dot(normal, directionToLight) > 0.0;
+        let isLit = dot(geometricNormal, directionToLight) > 0.0;
         share = vec3f(select(0.0, keyShare, isLit));
       }
       if (i < 2 || metalness > 0.0) {
@@ -280,7 +308,7 @@ export const surfaceWgsl = /* wgsl */ `
       abs(materialId - MATERIAL_PLATE) >= 0.5
     ) {
       irradiance += cake.plateColor * PLATE_BOUNCE_IRRADIANCE *
-        (0.5 - 0.5 * normal.y) *
+        (0.5 - 0.5 * geometricNormal.y) *
         exp(-max(point.y, 0.0) / PLATE_BOUNCE_HEIGHT_METERS);
     }
     RE_IndirectDiffuse_Physical(
