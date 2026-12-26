@@ -25,13 +25,13 @@ import { connectModal, tooltipTextOf } from "./modal.js";
  *   with the colour scheme's mode, `"system"`, `"light"` or `"dark"`;
  *   `onTurntableChange`, called with whether the turntable should turn; and
  *   `tooltip`, from connectTooltip().
- * @returns `close`, which starts to close the modal; `isOpen`, giving
- *   whether it is open and not closing; `open`, which opens it;
+ * @returns `close`, which starts to close the modal; `disableEngine`, taking
+ *   a rendering engine that can no longer be chosen, `"webgl"` or
+ *   `"webgpu"`, which disables its radio for good; `isOpen`, giving whether
+ *   it is open and not closing; `open`, which opens it;
  *   `setDownloadDisabled`, taking whether the Download 3D model button is
- *   disabled; `setWebgpuAvailable`, taking whether the WebGPU engine can be
- *   chosen, which enables or disables its radio; and `sync`, taking
- *   `controlsShown`, `engine`, `schemeMode` and `turntableOn`, which checks
- *   the matching radios.
+ *   disabled; and `sync`, taking `controlsShown`, `engine`, `schemeMode` and
+ *   `turntableOn`, which checks the matching radios.
  */
 export const connectHelpDialog = ({
   isTouch,
@@ -105,13 +105,13 @@ export const connectHelpDialog = ({
 
   return {
     close: modal.close,
+    disableEngine: (engine) => {
+      radios.get(`renderer/${engine}`).disabled = true;
+    },
     isOpen: modal.isOpen,
     open: modal.open,
     setDownloadDisabled: (isDisabled) => {
       setButtonDisabled(downloadButton, isDisabled);
-    },
-    setWebgpuAvailable: (isAvailable) => {
-      radios.get("renderer/webgpu").disabled = !isAvailable;
     },
     sync: ({ controlsShown, engine, schemeMode, turntableOn }) => {
       radios.get(`controls/${controlsShown ? "show" : "hide"}`).checked = true;

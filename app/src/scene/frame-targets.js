@@ -104,7 +104,7 @@ export const isSplitSupported = (renderer) =>
  * - Nearest-filtered, with no depth buffer: the shader reads exact texels,
  *   and the quad needs no depth test. The surface takes 32-bit floats and
  *   each term a half float.
- * - Also serves the start-up compile, which needs the surface target set.
+ * - Also serves the shader's compile, which needs the surface target set.
  * @param kind The pass's kind: `"occlusion"`, `"reflections"`, `"shadows"`
  *   or `"surface"`.
  * @param targets The targets, as createFrameTargets() made them.

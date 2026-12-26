@@ -1,8 +1,8 @@
 /**
  * @fileoverview
  * Pure timing logic for the loading screen: how long the spinner must still
- * turn before the shader goes to the GPU, and when frames have run steadily
- * for long enough that the screen may fade. No DOM and no GPU.
+ * turn before the WebGL shader goes to the GPU, and when frames have run
+ * steadily for long enough that the screen may fade. No DOM and no GPU.
  */
 
 /** #### Returns the seconds the spinner must still turn before the compile

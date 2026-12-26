@@ -1,8 +1,8 @@
 /**
  * @fileoverview
- * The rendering engines, the WebGPU engine's views, and the ones a query
- * string asks for. Pure: it touches no renderer and no DOM, so Node can run
- * it.
+ * The rendering engines, the WebGPU engine's views, the ones a query string
+ * asks for, and the engine that draws a frame. Pure: it touches no renderer
+ * and no DOM, so Node can run it.
  */
 
 /** The rendering engines, as Help's radios and `data-engine` name them. */
@@ -28,6 +28,21 @@ export const engineOfQuery = (isWebgpuSupported, search) => {
   if (!isWebgpuSupported) return "webgl";
   const engine = new URLSearchParams(search).get("renderer");
   return ENGINES.includes(engine) ? engine : DEFAULT_ENGINE;
+};
+
+/** #### Gives the engine that draws a frame
+ * - The one wanted once it is ready, and the other until then, so a switch
+ *   never shows a blank canvas.
+ * - Allocates nothing, as it runs every frame.
+ * @param engineWanted The engine wanted, as `ENGINES` names them.
+ * @param isWebglReady Whether WebGL can draw.
+ * @param isWebgpuReady Whether WebGPU can draw.
+ * @returns The engine, as `ENGINES` names them, or `null` with none ready.
+ */
+export const engineToDrawOf = (engineWanted, isWebglReady, isWebgpuReady) => {
+  if (isWebglReady && isWebgpuReady) return engineWanted;
+  if (isWebglReady) return "webgl";
+  return isWebgpuReady ? "webgpu" : null;
 };
 
 /** #### Gives the WebGPU engine's view a query string asks for

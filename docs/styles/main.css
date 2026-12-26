@@ -1582,8 +1582,8 @@ html[data-engine="webgpu"] .setting-webgl {
  * nothing beneath. src/main.js sets `data-loaded` on it once frames come
  * steadily, which fades its spinner and words out, then its background
  * four times more slowly, and hides it, its visibility switching only once
- * the background's fade ends, or `data-failed` where the shader cannot
- * compile, which swaps the spinner and its words for the apology. The
+ * the background's fade ends, or `data-failed` where no rendering engine is
+ * left to draw, which swaps the spinner and its words for the apology. The
  * spinner turns by `transform` alone, which browsers animate off the main
  * thread.
  */

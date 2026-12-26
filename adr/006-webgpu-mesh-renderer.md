@@ -52,5 +52,8 @@ renderer ports what it needs of a chunk, and cites it.
 - An upgrade of Three.js must re-read each ported chunk.
 - No new dependency. The code is a chunk of its own, `docs/webgpu.js`, so a
   visitor who stays in WebGL downloads none of it.
+- A page that starts in WebGPU compiles no WebGL shader until the first
+  switch to WebGL, so the compile under the loading screen that
+  [ADR 004](004-frame-passes.md) speaks of happens at a WebGL start only.
 - The first plan of the batch, 34, draws only the cake’s two bounding
   cylinders. Meshing arrives in Plans 38 to 41.

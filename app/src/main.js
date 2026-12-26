@@ -54,10 +54,11 @@
  * Auto, which has a controller for each, and draws each frame with one of
  * them. The WebGPU one is the default, src/scene/engine.js. Its code loads
  * when the engine is first wanted, at the start unless the query string says
- * `renderer=webgl`, and WebGL draws under the loading screen until it is
- * ready. It draws the cake as a mesh, or marches it as the WebGL one does
- * where the query says `view=march`. Where WebGPU is missing or fails, WebGL
- * draws on.
+ * `renderer=webgl`, and the WebGL shader compiles when that engine is first
+ * wanted, so the loading screen waits on one engine alone. The WebGPU one
+ * draws the cake as a mesh, or marches it as the WebGL one does where the
+ * query says `view=march`. Where WebGPU is missing or fails, WebGL draws
+ * instead.
  *
  * A frame of the WebGL one is one draw of the quad to the canvas, or, when a
  * soft term is asked for at a lower resolution, several passes, some to render
@@ -130,7 +131,7 @@ import {
   saveColorSchemeMode,
   stepColorSchemeBlend,
 } from "./scene/color-scheme.js";
-import { engineOfQuery, viewOfQuery } from "./scene/engine.js";
+import { engineOfQuery, engineToDrawOf, viewOfQuery } from "./scene/engine.js";
 import { framePassesOf } from "./scene/frame-passes.js";
 import {
   createFrameTargets,
@@ -234,8 +235,10 @@ const CAPTION_LIFT_MIN_ASPECT = 2 / 3;
 // How long frames must run steadily before the loading screen fades, in
 // seconds, so the spinner is seen turning on after the stall.
 const LOADING_HOLD_AFTER_FRAMES_SECONDS = 0.5;
-// The page's age, in seconds, before the shader goes to the GPU, so the
-// spinner is seen turning first: mobile GPUs freeze briefly on a compile.
+// The page's age, in seconds, before the WebGL shader goes to the GPU, so
+// the spinner is seen turning first: mobile GPUs freeze briefly on a
+// compile. A start in WebGPU does not wait, as its pipelines are made
+// without blocking the page.
 const LOADING_MIN_SPIN_SECONDS = 0.8;
 // The longest frame, in seconds, that counts as the GPU keeping up: the
 // hold above starts only once a frame after the first comes this soon,
@@ -370,14 +373,18 @@ let autoState = null;
 
 // The engine: the one wanted, which a query, R or a radio sets and Help
 // shows at once, and the one that drew the last frame, `null` before the
-// first, which `data-engine` on `<html>` names. They differ while the WebGPU
-// renderer is being made, so a switch never shows a blank canvas. WebGPU is
-// available until the browser proves to lack it or it fails, which is for
-// good. `webgpuRenderer` is `null` until it is ready to draw, and
-// `webgpuStart` is the promise of the one attempt ever made to make it.
+// first, which `data-engine` on `<html>` names. They differ while the engine
+// wanted is being made ready, so a switch never shows a blank canvas. Each
+// engine is available until it fails, or the browser proves to lack WebGPU,
+// which is for good. WebGL is ready once its shader has linked, and WebGPU
+// once `webgpuRenderer` is not `null`. `webglStart` and `webgpuStart` are the
+// promises of the one attempt ever made to ready each, `null` until then.
+let isWebglAvailable = true;
+let isWebglReady = false;
 let isWebgpuAvailable = navigator.gpu !== undefined;
 let engineWanted = engineOfQuery(isWebgpuAvailable, location.search);
 let engineDrawing = null;
+let webglStart = null;
 let webgpuRenderer = null;
 let webgpuStart = null;
 // Whether a model is being exported, and the object URL of the last one
@@ -436,7 +443,9 @@ const cycleColorScheme = () => {
   setColorSchemeMode(nextColorSchemeMode(colorSchemeMode));
 };
 
-/** #### Compiles the shader before the first frame, and logs its budget
+/** #### Compiles the WebGL shader, and logs its budget
+ * - Runs once, when WebGL is first wanted: at the start, or at a later
+ *   switch, while the loop runs and WebGPU draws.
  * - First waits until the page is `LOADING_MIN_SPIN_SECONDS` old, if it is
  *   not already, so the spinner is seen turning before a compile that may
  *   freeze the page. The wait is a deliberate delay.
@@ -451,9 +460,9 @@ const cycleColorScheme = () => {
  * - Logs the fragment uniform vectors the program uses beside the
  *   device's limit, and the time each compile and link took, in
  *   milliseconds, with `console.warn()` when the count is over. Where a
- *   program failed to link, Three.js has logged its own error and nothing
- *   can be listed, so it logs nothing.
- * @returns Whether every program linked.
+ *   program failed to link, nothing can be listed, so it logs nothing, and
+ *   neither does Three.js: the caller must say so.
+ * @returns Whether every program linked, `false` where the context is lost.
  */
 const compileShader = async () => {
   const spinWaitSeconds = spinWaitSecondsOf({
@@ -466,9 +475,11 @@ const compileShader = async () => {
       setTimeout(resolve, spinWaitSeconds * MILLISECONDS_PER_SECOND);
     });
   }
+  const gl = renderer.getContext();
+  // Some browsers may throw from making a program on a lost context.
+  if (gl.isContextLost()) return false;
   const startMs = performance.now();
   await renderer.compileAsync(scene, camera);
-  const gl = renderer.getContext();
   const { program } = renderer.info.programs[0];
   // Reading the link status waits for any link still under way.
   if (!gl.getProgramParameter(program, gl.LINK_STATUS)) return false;
@@ -498,16 +509,20 @@ const compileShader = async () => {
   return true;
 };
 
-/** Swaps the loading screen's spinner for its apology, for good. */
+/** #### Shows the loading screen's apology in place of its spinner, for good
+ * - For a page with no engine left to draw. Brings the screen back where it
+ *   has faded, and ends the loading, so it never fades again.
+ */
 const showLoadFailure = () => {
+  isLoading = false;
+  delete loading.dataset.loaded;
   loading.dataset.failed = "";
 };
 
-// The loading screen covers the page until frames come steadily, and
-// nothing below runs, no listener, dialog or autoplay, until the shader
-// has compiled. A device whose GPU loses the context while compiling, or
-// whose driver fails to link the shader, keeps the screen, with its
-// apology, and never starts the animation loop.
+// The loading screen covers the page until frames come steadily from the
+// engine the page starts in, or the one it falls back to. A page that starts
+// in WebGL and loses its context while loading keeps the screen, with its
+// apology; one that starts in WebGPU has no need of that context yet.
 const loading = document.querySelector(".loading");
 let isLoading = true;
 const loadingState = createLoadingState({
@@ -515,10 +530,8 @@ const loadingState = createLoadingState({
   steadyFrameSeconds: LOADING_STEADY_FRAME_SECONDS,
 });
 canvas.addEventListener("webglcontextlost", () => {
-  if (isLoading) showLoadFailure();
+  if (isLoading && engineWanted === "webgl") showLoadFailure();
 });
-const isShaderLinked = await compileShader();
-if (!isShaderLinked) showLoadFailure();
 
 /** #### Resolves a recipe and places its decorations
  * - Placement is deterministic, so a cake always decorates the same way.
@@ -1132,6 +1145,245 @@ new ResizeObserver(([entry]) => {
   isResizeDue = true;
 }).observe(canvas);
 
+// Checks the Performance popup's radios for the quality, and disables
+// those it leaves no choice of.
+const syncPerformanceDialog = () => {
+  performanceDialog.sync({ isSplitSupported: hasSplitFrame, quality });
+};
+// Takes a new mode or levels, works out the passes that draw them, and shows
+// them in the Performance popup. The next frame draws them.
+const setQuality = (next) => {
+  quality = next;
+  framePasses = framePassesOf(hasSplitFrame, quality);
+  syncPerformanceDialog();
+};
+// Takes a changed radio of the Performance popup. A switch to Auto starts
+// afresh, at the next frame, from the levels Manual had set, and a switch to
+// Manual keeps those Auto had reached.
+const onQualityRadio = (name, value) => {
+  if (name === "quality-mode") {
+    autoEngine = null;
+    autoState = null;
+    setQuality({ ...quality, mode: value });
+  } else {
+    setQuality({ ...quality, [name]: value });
+  }
+};
+// Checks the Help and Settings modal's radios for the app's settings.
+const syncHelpDialog = () => {
+  helpDialog.sync({
+    controlsShown: controlsToggle.areControlsShown(),
+    engine: engineWanted,
+    schemeMode: colorSchemeMode,
+    turntableOn: isTurntableOn,
+  });
+};
+
+/** #### Gives WebGL up for good, and returns to WebGPU where it draws
+ * - Says why once, with `console.warn()`, and disables the WebGL radio.
+ * - With no WebGPU renderer, no engine is left, so it shows the apology.
+ * @param reason Why it cannot draw, with no full stop.
+ */
+const giveUpWebgl = (reason) => {
+  isWebglAvailable = false;
+  helpDialog.disableEngine("webgl");
+  console.warn(`WebGL cannot draw: ${reason}`);
+  if (webgpuRenderer === null) showLoadFailure();
+  else wantEngine("webgpu");
+};
+
+/** #### Gives WebGPU up for good, and returns to WebGL
+ * - Says why once, with `console.info()`, as a browser without WebGPU is no
+ *   fault of the page, and disables the WebGPU radio.
+ * - Compiles the WebGL shader where nothing has yet. Where WebGL was given
+ *   up before, no engine is left, so it shows the apology.
+ * @param reason Why it cannot draw, with no full stop.
+ */
+const giveUpWebgpu = (reason) => {
+  isWebgpuAvailable = false;
+  webgpuRenderer = null;
+  helpDialog.disableEngine("webgpu");
+  syncDownloadButton();
+  console.info(`WebGPU is not available: ${reason}`);
+  if (isWebglAvailable) wantEngine("webgl");
+  else showLoadFailure();
+};
+
+/** #### Compiles the WebGL shader, which readies the engine or gives it up
+ * - A compile throws where the context is lost part way through it, as
+ *   Three.js then has no shader or no program to work on.
+ */
+const loadWebglShader = async () => {
+  let reason = "its shader did not compile and link";
+  try {
+    isWebglReady = await compileShader();
+  } catch (error) {
+    reason = error.message;
+  }
+  if (!isWebglReady) giveUpWebgl(reason);
+};
+
+// Writes the WebGPU renderer's counts to its canvas, where they have changed.
+const showCounts = () => {
+  const { remeshCount, triangleCount } = webgpuRenderer.counts;
+  if (remeshCount !== shownCounts.remeshCount) {
+    shownCounts.remeshCount = remeshCount;
+    webgpuCanvas.dataset.remeshCount = remeshCount;
+  }
+  if (triangleCount !== shownCounts.triangleCount) {
+    shownCounts.triangleCount = triangleCount;
+    webgpuCanvas.dataset.triangleCount = triangleCount;
+  }
+};
+
+// Writes the level of detail drawn to the WebGPU canvas, where it has changed.
+// The march view draws none, so it leaves the attribute unset.
+const showDetail = () => {
+  if (webgpuView !== "mesh" || quality.detail === shownDetail) return;
+  shownDetail = quality.detail;
+  webgpuCanvas.dataset.detail = shownDetail;
+};
+
+/** #### Loads the WebGPU renderer's code and makes the renderer
+ * - Its first frame is the next one the loop draws while WebGPU is wanted.
+ * - A failure at any point gives WebGPU up, whichever engine is wanted by
+ *   then; so does a later loss of the device.
+ */
+const loadWebgpuRenderer = async () => {
+  try {
+    const { createWebgpuRenderer } = await import("./webgpu/renderer.js");
+    const loaded = await createWebgpuRenderer({
+      camera,
+      canvas: webgpuCanvas,
+      detail: quality.detail,
+      lights,
+      onDeviceLost: (message) => {
+        if (isWebgpuAvailable) giveUpWebgpu(`the device was lost, ${message}`);
+      },
+      scene,
+      uniforms: quad.material.uniforms,
+      view: webgpuView,
+    });
+    // The device may have been lost while the pipelines were being made.
+    if (!isWebgpuAvailable) return;
+    loaded.resize(
+      camera.view.fullWidth,
+      camera.view.fullHeight,
+      drawnPixelRatio,
+    );
+    webgpuCanvas.dataset.view = webgpuView;
+    webgpuRenderer = loaded;
+    showCounts();
+  } catch (error) {
+    if (isWebgpuAvailable) giveUpWebgpu(error.message);
+  }
+};
+
+/** #### Asks for an engine, which the loop draws with once it is ready
+ * - Does nothing for an engine that is not available.
+ * - Starts readying it the first time. The engine wanted is set before that,
+ *   so a start that fails at once can set it back.
+ * @param engine The engine, as `ENGINES` in src/scene/engine.js names them.
+ */
+const wantEngine = (engine) => {
+  if (!(engine === "webgl" ? isWebglAvailable : isWebgpuAvailable)) return;
+  engineWanted = engine;
+  syncHelpDialog();
+  if (engine === "webgl") webglStart ??= loadWebglShader();
+  else webgpuStart ??= loadWebgpuRenderer();
+};
+
+/** #### Offers a file for download, by a temporary link
+ * - The object URL is revoked when the next file replaces it, not at once:
+ *   the browser starts the download after click() returns, and only a request
+ *   already started outlives revocation, https://w3c.github.io/FileAPI/.
+ * @param buffer The file's ArrayBuffer, a GLB.
+ * @param fileName The name to save it as.
+ */
+const offerDownload = (buffer, fileName) => {
+  if (downloadUrl !== null) URL.revokeObjectURL(downloadUrl);
+  downloadUrl = URL.createObjectURL(
+    new Blob([buffer], { type: "model/gltf-binary" }),
+  );
+  const link = document.createElement("a");
+  link.href = downloadUrl;
+  link.download = fileName;
+  link.click();
+};
+
+/** #### Downloads the cake as it stands as a GLB file
+ * - The page's id and a copy of the cake's values are taken at the click, and
+ *   the file is made from the copy, so a visitor who walks on changes
+ *   nothing. The copy's topping is opaque.
+ * - In WebGL it first loads the WebGPU renderer, leaving the engine wanted,
+ *   and so the picture, as it was.
+ * - Auto judges no frame while it runs, and settles after.
+ * - A failure downloads nothing, and says why once, with `console.error()`.
+ */
+const downloadModel = async () => {
+  const page = PAGES[pageIndex];
+  if (!isWebgpuAvailable || isExporting || !isCakePage(page)) return;
+  const values = createCakeUniforms();
+  writeCakeUniforms(values, motion.values);
+  values.toppingTranslucency.value = 0;
+  isExporting = true;
+  syncDownloadButton();
+  try {
+    webgpuStart ??= loadWebgpuRenderer();
+    await webgpuStart;
+    if (webgpuRenderer === null) throw new Error("WebGPU is not available");
+    const buffer = await webgpuRenderer.exportGlb(values);
+    if (buffer !== null) offerDownload(buffer, `sdf-cake-${page.id}.glb`);
+  } catch (error) {
+    console.error(`The 3D model was not downloaded: ${error.message}`);
+  } finally {
+    isExporting = false;
+    syncDownloadButton();
+    if (autoState !== null) autoControllers[autoEngine].settle(autoState);
+  }
+};
+
+const tooltip = connectTooltip(controls);
+// The same test the CSS uses to show a prompt's touch wording.
+const touchScreen = matchMedia("(hover: none) and (pointer: coarse)");
+// The Help and Settings modal's radios call the same code as their keys.
+const helpDialog = connectHelpDialog({
+  isTouch: () => touchScreen.matches,
+  onClose: tooltip.hide,
+  onControlsChange: (shown) => controlsToggle.setControlsShown(shown),
+  onDownload: downloadModel,
+  onEngineChange: wantEngine,
+  onOpen: tooltip.hide,
+  onPerformance: () => performanceDialog.open(),
+  onSchemeChange: setColorSchemeMode,
+  onTurntableChange: (on) => {
+    isTurntableOn = on;
+  },
+  tooltip,
+});
+const performanceDialog = connectPerformanceDialog({
+  isTouch: () => touchScreen.matches,
+  onChange: onQualityRadio,
+  onClose: tooltip.hide,
+  onOpen: tooltip.hide,
+  tooltip,
+});
+syncPerformanceDialog();
+const controlsToggle = connectControlsToggle({ onChange: syncHelpDialog });
+
+// The Menu button is inert for the wait, so no dialog opens over the loading
+// screen. The page waits on the engine it starts in, and only that one:
+// nothing below runs, no other listener, dialog or autoplay, until it can
+// draw, or has failed.
+const menuButton = document.querySelector(".menu-button");
+menuButton.inert = true;
+if (isWebgpuAvailable) wantEngine(engineWanted);
+else giveUpWebgpu("the browser does not offer it");
+if (engineWanted === "webgpu") await webgpuStart;
+// Not `else`: a WebGPU start that fails has fallen back by now.
+if (engineWanted === "webgl") await webglStart;
+menuButton.inert = false;
+
 // A drag turns the cake; with Shift held it pans the view, and with the
 // modifier held, Cmd on Apple devices and Ctrl on others, it zooms by its up
 // and down, Shift winning over the modifier. Each cancels a reset under way
@@ -1206,172 +1458,6 @@ const sliders = connectSliders(controls, {
     if (guess !== null) noteRevealByVisitor(guess);
   },
 });
-// Checks the Performance popup's radios for the quality, and disables
-// those it leaves no choice of.
-const syncPerformanceDialog = () => {
-  performanceDialog.sync({ isSplitSupported: hasSplitFrame, quality });
-};
-// Takes a new mode or levels, works out the passes that draw them, and shows
-// them in the Performance popup. The next frame draws them.
-const setQuality = (next) => {
-  quality = next;
-  framePasses = framePassesOf(hasSplitFrame, quality);
-  syncPerformanceDialog();
-};
-// Takes a changed radio of the Performance popup. A switch to Auto starts
-// afresh, at the next frame, from the levels Manual had set, and a switch to
-// Manual keeps those Auto had reached.
-const onQualityRadio = (name, value) => {
-  if (name === "quality-mode") {
-    autoEngine = null;
-    autoState = null;
-    setQuality({ ...quality, mode: value });
-  } else {
-    setQuality({ ...quality, [name]: value });
-  }
-};
-// Checks the Help and Settings modal's radios for the app's settings.
-const syncHelpDialog = () => {
-  helpDialog.sync({
-    controlsShown: controlsToggle.areControlsShown(),
-    engine: engineWanted,
-    schemeMode: colorSchemeMode,
-    turntableOn: isTurntableOn,
-  });
-};
-/** #### Gives WebGPU up for good, and returns to WebGL
- * - Says why once, with `console.info()`, as a browser without WebGPU is no
- *   fault of the page, and disables the WebGPU radio.
- * @param reason Why it cannot draw, with no full stop.
- */
-const giveUpWebgpu = (reason) => {
-  isWebgpuAvailable = false;
-  engineWanted = "webgl";
-  webgpuRenderer = null;
-  helpDialog.setWebgpuAvailable(false);
-  syncHelpDialog();
-  syncDownloadButton();
-  console.info(`WebGPU is not available, so WebGL draws: ${reason}`);
-};
-
-// Writes the WebGPU renderer's counts to its canvas, where they have changed.
-const showCounts = () => {
-  const { remeshCount, triangleCount } = webgpuRenderer.counts;
-  if (remeshCount !== shownCounts.remeshCount) {
-    shownCounts.remeshCount = remeshCount;
-    webgpuCanvas.dataset.remeshCount = remeshCount;
-  }
-  if (triangleCount !== shownCounts.triangleCount) {
-    shownCounts.triangleCount = triangleCount;
-    webgpuCanvas.dataset.triangleCount = triangleCount;
-  }
-};
-
-// Writes the level of detail drawn to the WebGPU canvas, where it has changed.
-// The march view draws none, so it leaves the attribute unset.
-const showDetail = () => {
-  if (webgpuView !== "mesh" || quality.detail === shownDetail) return;
-  shownDetail = quality.detail;
-  webgpuCanvas.dataset.detail = shownDetail;
-};
-
-/** #### Loads the WebGPU renderer's code and makes the renderer
- * - Its first frame is the next one the loop draws while WebGPU is wanted.
- * - A failure at any point gives WebGPU up, whichever engine is wanted by
- *   then; so does a later loss of the device.
- */
-const loadWebgpuRenderer = async () => {
-  try {
-    const { createWebgpuRenderer } = await import("./webgpu/renderer.js");
-    const loaded = await createWebgpuRenderer({
-      camera,
-      canvas: webgpuCanvas,
-      detail: quality.detail,
-      lights,
-      onDeviceLost: (message) => {
-        if (isWebgpuAvailable) giveUpWebgpu(`the device was lost, ${message}`);
-      },
-      scene,
-      uniforms: quad.material.uniforms,
-      view: webgpuView,
-    });
-    // The device may have been lost while the pipelines were being made.
-    if (!isWebgpuAvailable) return;
-    loaded.resize(
-      camera.view.fullWidth,
-      camera.view.fullHeight,
-      drawnPixelRatio,
-    );
-    webgpuCanvas.dataset.view = webgpuView;
-    webgpuRenderer = loaded;
-    showCounts();
-  } catch (error) {
-    if (isWebgpuAvailable) giveUpWebgpu(error.message);
-  }
-};
-
-/** #### Asks for an engine, which the loop draws with once it is ready
- * - Does nothing for WebGPU where it is not available.
- * @param engine The engine, as `ENGINES` in src/scene/engine.js names them.
- */
-const wantEngine = (engine) => {
-  if (engine === "webgpu") {
-    if (!isWebgpuAvailable) return;
-    webgpuStart ??= loadWebgpuRenderer();
-  }
-  engineWanted = engine;
-  syncHelpDialog();
-};
-
-/** #### Offers a file for download, by a temporary link
- * - The object URL is revoked when the next file replaces it, not at once:
- *   the browser starts the download after click() returns, and only a request
- *   already started outlives revocation, https://w3c.github.io/FileAPI/.
- * @param buffer The file's ArrayBuffer, a GLB.
- * @param fileName The name to save it as.
- */
-const offerDownload = (buffer, fileName) => {
-  if (downloadUrl !== null) URL.revokeObjectURL(downloadUrl);
-  downloadUrl = URL.createObjectURL(
-    new Blob([buffer], { type: "model/gltf-binary" }),
-  );
-  const link = document.createElement("a");
-  link.href = downloadUrl;
-  link.download = fileName;
-  link.click();
-};
-
-/** #### Downloads the cake as it stands as a GLB file
- * - The page's id and a copy of the cake's values are taken at the click, and
- *   the file is made from the copy, so a visitor who walks on changes
- *   nothing. The copy's topping is opaque.
- * - In WebGL it first loads the WebGPU renderer, leaving the engine wanted,
- *   and so the picture, as it was.
- * - Auto judges no frame while it runs, and settles after.
- * - A failure downloads nothing, and says why once, with `console.error()`.
- */
-const downloadModel = async () => {
-  const page = PAGES[pageIndex];
-  if (!isWebgpuAvailable || isExporting || !isCakePage(page)) return;
-  const values = createCakeUniforms();
-  writeCakeUniforms(values, motion.values);
-  values.toppingTranslucency.value = 0;
-  isExporting = true;
-  syncDownloadButton();
-  try {
-    webgpuStart ??= loadWebgpuRenderer();
-    await webgpuStart;
-    if (webgpuRenderer === null) throw new Error("WebGPU is not available");
-    const buffer = await webgpuRenderer.exportGlb(values);
-    if (buffer !== null) offerDownload(buffer, `sdf-cake-${page.id}.glb`);
-  } catch (error) {
-    console.error(`The 3D model was not downloaded: ${error.message}`);
-  } finally {
-    isExporting = false;
-    syncDownloadButton();
-    if (autoState !== null) autoControllers[autoEngine].settle(autoState);
-  }
-};
 
 // The arrow keys on the welcome page and the interludes are gated here,
 // since src/ui/keys.js cancels them before any dialog sees them.
@@ -1415,32 +1501,6 @@ connectKeys({
   },
   onUp: () => revealByVisitor(1),
 });
-const tooltip = connectTooltip(controls);
-// The same test the CSS uses to show a prompt's touch wording.
-const touchScreen = matchMedia("(hover: none) and (pointer: coarse)");
-// The Help and Settings modal's radios call the same code as their keys.
-const helpDialog = connectHelpDialog({
-  isTouch: () => touchScreen.matches,
-  onClose: tooltip.hide,
-  onControlsChange: (shown) => controlsToggle.setControlsShown(shown),
-  onDownload: downloadModel,
-  onEngineChange: wantEngine,
-  onOpen: tooltip.hide,
-  onPerformance: () => performanceDialog.open(),
-  onSchemeChange: setColorSchemeMode,
-  onTurntableChange: (on) => {
-    isTurntableOn = on;
-  },
-  tooltip,
-});
-const performanceDialog = connectPerformanceDialog({
-  isTouch: () => touchScreen.matches,
-  onChange: onQualityRadio,
-  onClose: tooltip.hide,
-  onOpen: tooltip.hide,
-  tooltip,
-});
-syncPerformanceDialog();
 const arrows = connectCakeArrows(controls, {
   isTouch: () => touchScreen.matches,
   onNext: goRight,
@@ -1470,9 +1530,6 @@ playButton.setProgressMarkers(timeline === null ? [] : timeline.markers);
 showPageControls("other");
 showSliders();
 writeHash();
-const controlsToggle = connectControlsToggle({ onChange: syncHelpDialog });
-if (isWebgpuAvailable) wantEngine(engineWanted);
-else giveUpWebgpu("the browser does not offer it");
 // The viewer editing the hash in the URL starts a transition to the page
 // it names; history.replaceState() fires no `hashchange`, so the tour's
 // own writes never reach here.
@@ -1684,7 +1741,11 @@ const renderFrame = (timestampMs) => {
   // the time it would judge is the other's. While the engine wanted is still
   // being made the levels hold: its compiling slows the frames for a reason
   // that will pass. An export does the same.
-  const engine = webgpuRenderer === null ? "webgl" : engineWanted;
+  const engine = engineToDrawOf(
+    engineWanted,
+    isWebglReady,
+    webgpuRenderer !== null,
+  );
   const isAutoDue = quality.mode === "auto" && engine === engineWanted;
   if (isAutoDue && engine !== autoEngine) {
     autoEngine = engine;
@@ -1720,7 +1781,7 @@ const renderFrame = (timestampMs) => {
     webgpuRenderer.draw();
     showCounts();
     showDetail();
-  } else {
+  } else if (engine === "webgl") {
     drawFrame(
       camera,
       framePasses,
@@ -1731,11 +1792,13 @@ const renderFrame = (timestampMs) => {
     );
   }
   // Written after the draw, so the canvas it shows already holds a picture.
-  if (engine !== engineDrawing) {
+  // With no engine ready, the last one's picture stands.
+  if (engine !== null && engine !== engineDrawing) {
     engineDrawing = engine;
     document.documentElement.dataset.engine = engine;
   }
-  // The loading screen stays until the engine the page starts in draws.
+  // The loading screen stays until the engine wanted draws: the one the page
+  // starts in, or the one it has fallen back to.
   if (
     isLoading &&
     engine === engineWanted &&
@@ -1745,4 +1808,7 @@ const renderFrame = (timestampMs) => {
     loading.dataset.loaded = "";
   }
 };
-if (isShaderLinked) renderer.setAnimationLoop(renderFrame);
+// One loop, whichever engine draws, unless neither can.
+if (isWebglReady || webgpuRenderer !== null) {
+  renderer.setAnimationLoop(renderFrame);
+}
