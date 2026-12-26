@@ -5,7 +5,10 @@ import {
 import { toGlslFloat } from "../../sdf/decorations.js";
 
 /** #### The WGSL of the cake's field
- * - Mirrors src/sdf/cake.js, name for name and in its order.
+ * - Mirrors src/sdf/cake.js, name for name and in its order, but for the
+ *   parts the mesher needs on their own, which the GLSL has no twin of:
+ *   cutDistanceOf(), and stackFieldOf() with the two functions it shares
+ *   with cakeFieldOf(), firstSlotOf() and stackFieldFrom().
  * - Needs uniformsWgsl, primitivesWgsl, crumbWgsl, plateWgsl, layersWgsl,
  *   toppingWgsl and decorationsWgsl beside it.
  * - cakeFieldOf() returns the distance in metres, negative inside the
@@ -190,7 +193,13 @@ export const cakeWgsl = /* wgsl */ `
   // and is skipped, as its wedge would be the half-plane z = 0 on the +X
   // side, which bends the normals along it.
   fn eatenStackDistance(p: vec3f, stack: f32) -> f32 {
-    if (cake.eatenAngleRadians <= 0.0) { return stack; }
+    return subtractDistance(cutDistanceOf(p), stack);
+  }
+
+  // The distance eatenStackDistance() cuts the stack with, in metres,
+  // negative inside the cut: NO_SURFACE_METERS while nothing is eaten.
+  fn cutDistanceOf(p: vec3f) -> f32 {
+    if (cake.eatenAngleRadians <= 0.0) { return NO_SURFACE_METERS; }
     let halfAngle = 0.5 * cake.eatenAngleRadians;
     var wedgeCut: f32;
     if (halfAngle <= PI_HALF) {
@@ -198,9 +207,7 @@ export const cakeWgsl = /* wgsl */ `
     } else {
       wedgeCut = -wedgeDistance(vec2f(-p.x, p.z), PI - halfAngle);
     }
-    let cut =
-      mix(wedgeCut, biteDistance(p.xz), cake.biteShare) - eatenTearAt(p);
-    return subtractDistance(cut, stack);
+    return mix(wedgeCut, biteDistance(p.xz), cake.biteShare) - eatenTearAt(p);
   }
 
   // The field at p: x is the distance to the cake in metres, negative
@@ -248,16 +255,37 @@ export const cakeWgsl = /* wgsl */ `
   // decorationsField() says.
   fn cakeFieldOf(p: vec3f, hidden: i32, isShadowRay: bool) -> vec2f {
     let q = vec2f(length(p.xz), p.y);
-    let outline = wonkyOutlineAt(p);
-    let lumps = wonkyLumpsAt(p.xz);
-    var levels: array<f32, LAYER_LEVELS>;
-    levels[0] = 0.0;
-    for (var slot = 0; slot < LAYER_SLOTS; slot++) {
-      levels[slot + 1] = levels[slot] + layerTopOffsetAt(p.xz, lumps, slot);
-    }
-
-    // The part whose bound is least: a layer's slot, or -1 for the plate.
     let plateBound = plateBoundDistance(q);
+    let firstSlot = firstSlotOf(hidden, plateBound, q);
+    var plate = vec2f(NO_SURFACE_METERS, MATERIAL_PLATE);
+    if (firstSlot < 0) { plate = plateField(p, q, isShadowRay); }
+    // The GLSL calls it "cake", which would hide the uniform variable here.
+    let whole = stackFieldFrom(p, q, firstSlot, hidden, isShadowRay, plate.x);
+    if (firstSlot >= 0 && plateBound < whole.x) {
+      plate = plateField(p, q, isShadowRay);
+    }
+    if (plate.x < whole.x) { return plate; }
+    return whole;
+  }
+
+  // The field at p, as cakeFieldOf() gives it, of everything but the plate:
+  // the layers, the topping and the decorations, with the slice cut from
+  // them.
+  fn stackFieldOf(p: vec3f, hidden: i32, isShadowRay: bool) -> vec2f {
+    let q = vec2f(length(p.xz), p.y);
+    return stackFieldFrom(
+      p,
+      q,
+      firstSlotOf(hidden, NO_SURFACE_METERS, q),
+      hidden,
+      isShadowRay,
+      NO_SURFACE_METERS
+    );
+  }
+
+  // The part whose bound is least at q, a point in the plane of revolution:
+  // a layer's slot, or -1 where none is nearer than the plate's bound.
+  fn firstSlotOf(hidden: i32, plateBound: f32, q: vec2f) -> i32 {
     var leastBound = plateBound;
     var firstSlot = -1;
     for (var slot = 0; slot < LAYER_SLOTS; slot++) {
@@ -269,17 +297,36 @@ export const cakeWgsl = /* wgsl */ `
         firstSlot = slot;
       }
     }
+    return firstSlot;
+  }
+
+  // The field at p, and q in the plane of revolution, of everything but the
+  // plate. It walks the layers from the slot firstSlotOf() gave, and skips
+  // those the plate's distance, in metres, rules out: NO_SURFACE_METERS
+  // where the plate is not wanted, or was not evaluated first.
+  fn stackFieldFrom(
+    p: vec3f,
+    q: vec2f,
+    firstSlot: i32,
+    hidden: i32,
+    isShadowRay: bool,
+    plateMeters: f32
+  ) -> vec2f {
+    let outline = wonkyOutlineAt(p);
+    let lumps = wonkyLumpsAt(p.xz);
+    var levels: array<f32, LAYER_LEVELS>;
+    levels[0] = 0.0;
+    for (var slot = 0; slot < LAYER_SLOTS; slot++) {
+      levels[slot + 1] = levels[slot] + layerTopOffsetAt(p.xz, lumps, slot);
+    }
 
     // The stack: x and y the nearest layer's distance and slot, z the
     // smoothed stack's distance. The first slot seeds only x and y:
     // layersField() folds its distance into z at its own place in the
     // slot order.
-    var plate = vec2f(NO_SURFACE_METERS, MATERIAL_PLATE);
     var stack = vec3f(NO_SURFACE_METERS, 0.0, NO_SURFACE_METERS);
     var first = NO_SURFACE_METERS;
-    if (firstSlot < 0) {
-      plate = plateField(p, q, isShadowRay);
-    } else {
+    if (firstSlot >= 0) {
       first = layerDistance(
         p,
         layerFrameOf(
@@ -300,14 +347,13 @@ export const cakeWgsl = /* wgsl */ `
       outline,
       levels,
       toppingSkirtBlend(),
-      min(plate.x + cake.toppingThicknessMeters, stack.x),
+      min(plateMeters + cake.toppingThicknessMeters, stack.x),
       firstSlot,
       first,
       hidden,
       isShadowRay,
       stack
     );
-    // The GLSL calls it "cake", which would hide the uniform variable here.
     var whole = stack.xy;
     if (hidden == HIDE_NONE || hidden >= HIDE_DECORATION_FIRST) {
       let topping = toppingField(
@@ -325,10 +371,6 @@ export const cakeWgsl = /* wgsl */ `
     );
     if (decorations.x < whole.x) { whole = decorations; }
     whole.x = eatenStackDistance(p, whole.x);
-    if (firstSlot >= 0 && plateBound < whole.x) {
-      plate = plateField(p, q, isShadowRay);
-    }
-    if (plate.x < whole.x) { return plate; }
     return whole;
   }
 

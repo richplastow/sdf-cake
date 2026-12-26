@@ -53,10 +53,11 @@
  * Two renderers share the one animation loop (ADR 006), each with a canvas
  * of its own: the WebGL one, which all of the above describes, and a WebGPU
  * one, whose code loads only when the engine is first switched to it, by R,
- * Help or `renderer=webgpu` in the query string, src/scene/engine.js. The
- * loop steps everything the same way for both, but for Auto, which holds its
- * levels while WebGPU draws, and draws each frame with one of them. Where
- * WebGPU is missing or fails, WebGL draws on.
+ * Help or `renderer=webgpu` in the query string, src/scene/engine.js. It
+ * draws the cake as a mesh, or marches it as the WebGL one does where the
+ * query says `view=march`. The loop steps everything the same way for both,
+ * but for Auto, which holds its levels while WebGPU draws, and draws each
+ * frame with one of them. Where WebGPU is missing or fails, WebGL draws on.
  */
 
 import {
@@ -118,7 +119,7 @@ import {
   saveColorSchemeMode,
   stepColorSchemeBlend,
 } from "./scene/color-scheme.js";
-import { engineOfQuery } from "./scene/engine.js";
+import { engineOfQuery, viewOfQuery } from "./scene/engine.js";
 import { framePassesOf } from "./scene/frame-passes.js";
 import {
   createFrameTargets,
@@ -349,6 +350,10 @@ let engineWanted = engineOfQuery(isWebgpuAvailable, location.search);
 let engineDrawing = null;
 let webgpuRenderer = null;
 let webgpuStart = null;
+// Which of its views the WebGPU engine draws, and what its canvas's
+// `data-remesh-count` and `data-triangle-count` say, `null` until written.
+const webgpuView = viewOfQuery(location.search);
+const shownCounts = { remeshCount: null, triangleCount: null };
 
 // Light Mode lights the scene brighter and flatter than Dark Mode. The mode,
 // System, Light or Dark, is the one kept in `localStorage`, read here, before
@@ -1200,6 +1205,19 @@ const giveUpWebgpu = (reason) => {
   console.info(`WebGPU is not available, so WebGL draws: ${reason}`);
 };
 
+// Writes the WebGPU renderer's counts to its canvas, where they have changed.
+const showCounts = () => {
+  const { remeshCount, triangleCount } = webgpuRenderer.counts;
+  if (remeshCount !== shownCounts.remeshCount) {
+    shownCounts.remeshCount = remeshCount;
+    webgpuCanvas.dataset.remeshCount = remeshCount;
+  }
+  if (triangleCount !== shownCounts.triangleCount) {
+    shownCounts.triangleCount = triangleCount;
+    webgpuCanvas.dataset.triangleCount = triangleCount;
+  }
+};
+
 /** #### Loads the WebGPU renderer's code and makes the renderer
  * - Its first frame is the next one the loop draws while WebGPU is wanted.
  * - A failure at any point gives WebGPU up, whichever engine is wanted by
@@ -1217,16 +1235,18 @@ const loadWebgpuRenderer = async () => {
       },
       scene,
       uniforms: quad.material.uniforms,
+      view: webgpuView,
     });
-    // The device may have been lost while the pipeline was being made.
+    // The device may have been lost while the pipelines were being made.
     if (!isWebgpuAvailable) return;
     loaded.resize(
       camera.view.fullWidth,
       camera.view.fullHeight,
       drawnPixelRatio,
     );
-    webgpuCanvas.dataset.view = "march";
+    webgpuCanvas.dataset.view = webgpuView;
     webgpuRenderer = loaded;
+    showCounts();
   } catch (error) {
     if (isWebgpuAvailable) giveUpWebgpu(error.message);
   }
@@ -1584,6 +1604,7 @@ const renderFrame = (timestampMs) => {
   countFrame(deltaSeconds);
   if (engine === "webgpu") {
     webgpuRenderer.draw();
+    showCounts();
   } else {
     drawFrame(
       camera,

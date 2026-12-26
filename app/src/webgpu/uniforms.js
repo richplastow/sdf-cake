@@ -9,6 +9,11 @@
 import { DECORATION_SLOTS, LAYER_SLOTS } from "../cake/slots.js";
 
 const BYTES_PER_COMPONENT = 4; // an f32 or an i32
+// What componentTypesOf() says of each 4 bytes of a struct: padding or a
+// uniform not asked for, an f32, or an i32.
+const COMPONENT_SKIPPED = 0;
+const COMPONENT_FLOAT = 1;
+const COMPONENT_INT = 2;
 // The byte alignment of an array's elements in a uniform buffer,
 // https://www.w3.org/TR/WGSL/#address-space-layout-constraints.
 const UNIFORM_ARRAY_ALIGNMENT_BYTES = 16;
@@ -92,16 +97,43 @@ export const CAKE_UNIFORM_TABLE = [
   ["wonkyRadiusMeters", "f32"],
 ];
 
+/** #### The cake's uniforms that only the eaten cut reads
+ * - The mesh's own copy of the uniforms holds each as 0, as the stack is
+ *   meshed uncut.
+ */
+export const CUT_UNIFORMS = ["biteShare", "eatenAngleRadians"];
+
+/** #### The cake's uniforms whose change needs no meshing
+ * - The cut is made per pixel, a colour is read per pixel, and the flames'
+ *   clock moves only the flames, which are not meshed. The other uniforms
+ *   that only the shading reads are left in, as they change only with the
+ *   shape.
+ */
+export const NON_SHAPE_UNIFORMS = [
+  ...CUT_UNIFORMS,
+  "decorationLooks",
+  "flameSeconds",
+  "layerColors",
+  "plateAccentColor",
+  "plateColor",
+  "scatterColor",
+  "spongeShadeTint",
+  "toppingColor",
+];
+
 /** #### The uniforms of the view and the lights, in the form of the cake's
  * - The directional lights are in the order the shading assumes: key, back,
  *   plate, plate fill. A colour is the light's times its intensity, in
  *   linear space; a direction is a unit vector in world space, from the
  *   scene towards the light.
+ * - `viewProjectionMatrix` takes a point in the world to clip space, with
+ *   WebGPU's depth, 0 at the near plane to 1 at the far.
  * - `drawingBufferSize` is in pixels, and the rest as the GLSL has them.
  */
 export const FRAME_UNIFORM_TABLE = [
   ["cameraProjectionMatrixInverse", "mat4x4f"],
   ["cameraWorldMatrix", "mat4x4f"],
+  ["viewProjectionMatrix", "mat4x4f"],
   ["directionalLightColors", "vec4f", 4],
   ["directionalLightDirections", "vec4f", 4],
   ["drawingBufferSize", "vec2f"],
@@ -113,6 +145,56 @@ export const FRAME_UNIFORM_TABLE = [
   ["grazingDim", "f32"],
   ["viewportAspect", "f32"],
 ];
+
+/** #### Says which components of a struct haveComponentsChanged() compares
+ * @param layout The struct's layout, from layoutOf().
+ * @param names The names of the uniforms to compare.
+ * @returns A Uint8Array with one entry for each 4 bytes of the struct.
+ */
+export const componentTypesOf = (layout, names) => {
+  const types = new Uint8Array(layout.size / BYTES_PER_COMPONENT);
+  for (const { elementBytes, length, name, offset, type } of layout.entries) {
+    if (!names.includes(name)) continue;
+    const start = offset / BYTES_PER_COMPONENT;
+    const count = (elementBytes * (length ?? 1)) / BYTES_PER_COMPONENT;
+    types.fill(
+      type === "i32" ? COMPONENT_INT : COMPONENT_FLOAT,
+      start,
+      start + count,
+    );
+  }
+  return types;
+};
+
+/** #### Tells whether any compared component of a packed struct has changed
+ * - A float has changed when it differs by more than the tolerance, an
+ *   integer when it differs at all.
+ * - Allocates nothing, so it is safe on the per-frame path.
+ * @param floats A Float32Array over the struct's bytes.
+ * @param ints An Int32Array over the same bytes.
+ * @param lastFloats A Float32Array over the bytes to compare them with.
+ * @param lastInts An Int32Array over those bytes.
+ * @param tolerance The most a float may differ by, in its own unit.
+ * @param types What to compare, from componentTypesOf().
+ */
+export const haveComponentsChanged = (
+  floats,
+  ints,
+  lastFloats,
+  lastInts,
+  tolerance,
+  types,
+) => {
+  for (let index = 0; index < types.length; index++) {
+    if (types[index] === COMPONENT_FLOAT) {
+      const difference = Math.abs(floats[index] - lastFloats[index]);
+      if (difference > tolerance) return true;
+    } else if (types[index] === COMPONENT_INT) {
+      if (ints[index] !== lastInts[index]) return true;
+    }
+  }
+  return false;
+};
 
 /** #### Lays a uniform table out as WGSL lays out its struct
  * - Follows https://www.w3.org/TR/WGSL/#alignment-and-size: each member

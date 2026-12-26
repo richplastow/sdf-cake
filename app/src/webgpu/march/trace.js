@@ -3,7 +3,8 @@ import { toGlslFloat } from "../../sdf/decorations.js";
 
 /** #### The WGSL that walks the cake's field: marches, normal and occlusion
  * - Mirrors those functions of src/raymarch/fragment.js, name for name and
- *   in its order, with the constants they need.
+ *   in its order, with the constants they need, but for smoothFieldOf() and
+ *   smoothNormalAt(), which only the mesher reads.
  * - Needs uniformsWgsl and the modules of src/webgpu/sdf/ beside it. It
  *   reads neither a pixel's place nor a texture, so a compute shader can
  *   paste it too.
@@ -294,6 +295,30 @@ export const traceWgsl = /* wgsl */ `
         f32(i & 1)
       ) - 1.0;
       sum += k * cakeFieldOf(p + k * e, hidden, false).x;
+    }
+    return normalize(sum);
+  }
+
+  // The distance in metres to one part of the cake, the plate or all that
+  // stands on it, as smooth as a shadow ray reads it: without its holes, so
+  // a mesh of it is not pitted, and without the candles' flames.
+  fn smoothFieldOf(p: vec3f, hidden: i32, isPlate: bool) -> f32 {
+    if (isPlate) { return plateField(p, vec2f(length(p.xz), p.y), true).x; }
+    return stackFieldOf(p, hidden, true).x;
+  }
+
+  // The unit normal at p of the part smoothFieldOf() gives, by normalAt()'s
+  // tetrahedron, whose loop starts at the same zero for the same reason.
+  fn smoothNormalAt(p: vec3f, hidden: i32, isPlate: bool) -> vec3f {
+    const e = NORMAL_EPSILON_METERS;
+    var sum = vec3f(0.0);
+    for (var i = min(cake.decorationCount, 0); i < 4; i++) {
+      let k = 2.0 * vec3f(
+        f32(((i + 3) >> 1) & 1),
+        f32((i >> 1) & 1),
+        f32(i & 1)
+      ) - 1.0;
+      sum += k * smoothFieldOf(p + k * e, hidden, isPlate);
     }
     return normalize(sum);
   }

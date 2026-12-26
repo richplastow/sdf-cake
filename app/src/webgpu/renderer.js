@@ -3,12 +3,16 @@
  * The WebGPU renderer, the entry of its own chunk, which src/main.js imports
  * only when the engine is first switched to it: it draws the same scene as
  * the WebGL renderer, from the same camera, lights and cake uniforms, on a
- * canvas of its own.
+ * canvas of its own, by one of two views: the cake's field as triangles, or
+ * marched for every pixel.
  */
 
+import { Matrix4 } from "three";
 import { createCakeUniforms } from "../sdf/cake.js";
 import { createDevice } from "./device.js";
 import { createMarchPass } from "./march/pass.js";
+import { createMesher, createMeshes } from "./mesh/mesher.js";
+import { createMeshPass } from "./mesh/pass.js";
 import {
   CAKE_UNIFORM_TABLE,
   FRAME_UNIFORM_TABLE,
@@ -21,8 +25,19 @@ import {
 // takes: WebGPU's default `minUniformBufferOffsetAlignment`,
 // https://www.w3.org/TR/webgpu/#limits.
 const UNIFORM_OFFSET_ALIGNMENT_BYTES = 256;
+// Takes clip space with Three.js's depth, -1 to 1 between the near and far
+// planes, to WebGPU's, 0 to 1: z' = (z + w) / 2,
+// https://www.w3.org/TR/webgpu/#coordinate-systems.
+const DEPTH_REMAP_MATRIX = new Matrix4().set(
+  ...[1, 0, 0, 0],
+  ...[0, 1, 0, 0],
+  ...[0, 0, 0.5, 0.5],
+  ...[0, 0, 0, 1],
+);
+// What the march view, which meshes nothing, gives in place of the mesher's.
+const NO_COUNTS = { remeshCount: 0, triangleCount: 0 };
 
-/** #### Creates the WebGPU renderer, once its pipeline has compiled
+/** #### Creates the WebGPU renderer, once its view's pipelines have compiled
  * - Reads the cake's values from the quad material's own uniforms, which
  *   writeCakeUniforms() and setLightsForColorScheme() keep writing, and the
  *   lights from the light objects, as only the WebGL renderer fills the
@@ -37,9 +52,13 @@ const UNIFORM_OFFSET_ALIGNMENT_BYTES = 256;
  *   lost, after which the renderer draws nothing.
  * @param scene The Scene that holds the camera and the lights.
  * @param uniforms The quad material's uniforms.
- * @returns `dispose`, which frees all it made; `draw`, which draws one frame;
- *   and `resize`, which takes the canvas's width and height, in CSS pixels,
- *   and the pixel ratio to draw at, and sizes the canvas.
+ * @param view The view, as `VIEWS` in src/scene/engine.js names them.
+ * @returns `counts`, kept up to date by each draw: `remeshCount`, how many
+ *   times the cake has been meshed, and `triangleCount`, how many triangles
+ *   its meshes hold; `dispose`, which frees all it made; `draw`, which draws
+ *   one frame; and `resize`, which takes the canvas's width and height, in
+ *   CSS pixels, and the pixel ratio to draw at, sizes the canvas, and must be
+ *   called before the first draw.
  */
 export const createWebgpuRenderer = async ({
   camera,
@@ -48,6 +67,7 @@ export const createWebgpuRenderer = async ({
   onDeviceLost,
   scene,
   uniforms,
+  view,
 }) => {
   reportTableDrift();
   const { context, device, dispose, format } = await createDevice({
@@ -75,10 +95,11 @@ export const createWebgpuRenderer = async ({
   });
   // Named here, not inferred from a shader, as an inferred layout drops the
   // bindings its shader does not read.
+  const visibility = GPUShaderStage.FRAGMENT | GPUShaderStage.VERTEX;
   const bindGroupLayout = device.createBindGroupLayout({
     entries: [
-      { binding: 0, buffer: {}, visibility: GPUShaderStage.FRAGMENT },
-      { binding: 1, buffer: {}, visibility: GPUShaderStage.FRAGMENT },
+      { binding: 0, buffer: {}, visibility },
+      { binding: 1, buffer: {}, visibility },
     ],
     label: "uniforms",
   });
@@ -102,14 +123,26 @@ export const createWebgpuRenderer = async ({
   });
   const frameValues = createFrameValues(camera, uniforms);
 
-  let marchPass;
+  // The view's pass, and the mesher, which the march view has none of.
+  const passOptions = { bindGroup, bindGroupLayout, device, format };
+  let mesher = null;
+  let pass;
   try {
-    marchPass = await createMarchPass({
-      bindGroup,
-      bindGroupLayout,
-      device,
-      format,
-    });
+    if (view === "march") {
+      pass = await createMarchPass(passOptions);
+    } else {
+      const meshes = createMeshes(device);
+      [mesher, pass] = await Promise.all([
+        createMesher({
+          cakeLayout,
+          cakeOffset,
+          device,
+          meshes,
+          uniformBuffer,
+        }),
+        createMeshPass({ ...passOptions, meshes }),
+      ]);
+    }
   } catch (error) {
     dispose();
     throw error;
@@ -118,9 +151,13 @@ export const createWebgpuRenderer = async ({
   const commandBuffers = [null]; // submitted each frame, its entry replaced
 
   return {
+    counts: mesher === null ? NO_COUNTS : mesher.counts,
     dispose,
     draw: () => {
       scene.updateMatrixWorld();
+      frameValues.viewProjectionMatrix.value
+        .multiplyMatrices(DEPTH_REMAP_MATRIX, camera.projectionMatrix)
+        .multiply(camera.matrixWorldInverse);
       writeLights(frameValues, lights);
       frameValues.drawingBufferSize.value[0] = canvas.width;
       frameValues.drawingBufferSize.value[1] = canvas.height;
@@ -128,7 +165,8 @@ export const createWebgpuRenderer = async ({
       packUniforms(cakeFloats, cakeInts, cakeLayout, uniforms);
       device.queue.writeBuffer(uniformBuffer, 0, packed);
       const encoder = device.createCommandEncoder();
-      marchPass.draw(encoder, context.getCurrentTexture().createView());
+      mesher?.update(encoder, cakeFloats, cakeInts, uniforms);
+      pass.draw(encoder, context.getCurrentTexture().createView());
       commandBuffers[0] = encoder.finish();
       device.queue.submit(commandBuffers);
     },
@@ -136,13 +174,14 @@ export const createWebgpuRenderer = async ({
       // Floored, as WebGLRenderer.setSize() does, so both canvases match.
       canvas.width = Math.max(Math.floor(width * pixelRatio), 1);
       canvas.height = Math.max(Math.floor(height * pixelRatio), 1);
+      pass.resize?.(canvas.width, canvas.height);
     },
   };
 };
 
 // Gives the values of FRAME_UNIFORM_TABLE, made once. The camera's matrices
 // and the material's uniforms are held by reference, so they are read live;
-// the flat arrays are written each frame.
+// the flat arrays and the view projection matrix are written each frame.
 const createFrameValues = (camera, uniforms) => ({
   cameraProjectionMatrixInverse: { value: camera.projectionMatrixInverse },
   cameraWorldMatrix: { value: camera.matrixWorld },
@@ -155,6 +194,7 @@ const createFrameValues = (camera, uniforms) => ({
   hemisphereGroundColor: { value: new Float32Array(3) },
   hemisphereSkyColor: { value: new Float32Array(3) },
   sheenTint: uniforms.sheenTint,
+  viewProjectionMatrix: { value: new Matrix4() },
   viewportAspect: uniforms.viewportAspect,
 });
 
