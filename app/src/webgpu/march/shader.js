@@ -1,7 +1,8 @@
 /**
  * @fileoverview
  * The march view's shader: a full-screen triangle, whose fragment shader
- * builds each pixel's ray from the camera and marches the cake's field.
+ * builds each pixel's ray from the camera, marches the cake's field, and
+ * shades what it hits.
  */
 
 import { cakeWgsl } from "../sdf/cake.js";
@@ -11,15 +12,21 @@ import { layersWgsl } from "../sdf/layers.js";
 import { plateWgsl } from "../sdf/plate.js";
 import { primitivesWgsl } from "../sdf/primitives.js";
 import { toppingWgsl } from "../sdf/topping.js";
+import { brdfWgsl } from "../shading/brdf.js";
+import { outputWgsl } from "../shading/output.js";
+import { surfaceWgsl } from "../shading/surface.js";
 import { uniformsWgsl } from "../uniforms.js";
 import { traceWgsl } from "./trace.js";
 
 /** #### The march view's WGSL, with its vertex and fragment entry points
  * - `vertexMain` needs no vertex buffer: it is drawn as three vertices.
- * - The ray is src/raymarch/fragment.js's, name for name. A hit takes its
- *   material's albedo, by cakeAlbedoOf(), plainly lit, and a flame the light
- *   it emits, by flameRadianceAt(), with no shadow and no tone mapping.
- * - A pixel that misses the cake is clear, so the page shows through.
+ * - The ray is src/raymarch/fragment.js's, name for name. A hit is
+ *   shaded by shadeAt(), with the key light's marched shadow and the
+ *   crumb's occlusion, and a flame gives the light it emits. Nothing is
+ *   reflected or refracted: a translucent part shades as an opaque one of
+ *   its own colour.
+ * - A pixel that misses the cake is clear, so the page shows through, but
+ *   for the vignette's band round the viewport's edge.
  */
 export const marchShaderWgsl = /* wgsl */ `
 ${uniformsWgsl}
@@ -31,11 +38,9 @@ ${toppingWgsl}
 ${decorationsWgsl}
 ${cakeWgsl}
 ${traceWgsl}
-
-  // The shares of a hit's colour that the ambient light and the key light
-  // give, unitless.
-  const AMBIENT_SHARE = 0.25;
-  const KEY_SHARE = 0.75;
+${brdfWgsl}
+${surfaceWgsl}
+${outputWgsl}
 
   struct VertexOutput {
     @builtin(position) position: vec4f,
@@ -64,29 +69,23 @@ ${traceWgsl}
     return normalize((frame.cameraWorldMatrix * vec4f(directionView, 0.0)).xyz);
   }
 
-  // An opaque pixel of a colour, converted from linear space to sRGB, by
-  // sRGBTransferOETF() in Three.js r187's colorspace_pars_fragment.glsl.js,
-  // in src/renderers/shaders/ShaderChunk/. A channel above 1 is clipped by
-  // the canvas.
-  fn srgbColorOf(color: vec3f) -> vec4f {
-    return vec4f(
-      select(
-        pow(color, vec3f(0.41666)) * 1.055 - 0.055,
-        color * 12.92,
-        color <= vec3f(0.0031308)
-      ),
-      1.0
-    );
+  // The key light's share at a hit, for shadeAt(), marched only where the
+  // surface faces the light: shadeAt() gives a face turned from it none.
+  fn keyShareAt(normal: vec3f, point: vec3f) -> f32 {
+    let directionToLight = frame.directionalLightDirections[0].xyz;
+    if (dot(normal, directionToLight) <= 0.0) { return 1.0; }
+    return lightShareAt(directionToLight, HIDE_NONE, normal, point);
   }
 
-  // A surface's colour, lit by a flat ambient share and by the key light,
-  // by the cosine of the angle between the light and the unit normal.
-  // @TODO Plan 37: replace it with the port of the shading.
-  fn litColorOf(color: vec3f, normal: vec3f) -> vec4f {
-    let towardsKey = frame.directionalLightDirections[0].xyz;
-    let lit = color *
-      (AMBIENT_SHARE + KEY_SHARE * max(dot(normal, towardsKey), 0.0));
-    return srgbColorOf(lit);
+  // The occlusion at a hit, for shadeAt(), read only on a layer whose holes
+  // show: 1.0 on every other material.
+  fn cavityOcclusionAt(materialId: f32, normal: vec3f, point: vec3f) -> f32 {
+    if (materialId >= MATERIAL_PLATE - 0.5) { return 1.0; }
+    let slot = i32(materialId + 0.5);
+    if (cake.layerCrumbs[slot].x <= 0.0 || cake.layerFinishes[slot].w > 0.5) {
+      return 1.0;
+    }
+    return occlusionAt(normal, point, slot);
   }
 
   @fragment
@@ -94,7 +93,9 @@ ${traceWgsl}
     let direction = rayDirectionAt(input.ndc);
     let origin = frame.cameraWorldMatrix[3].xyz; // the camera's place
     let spanMeters = boundSpan(direction, 0.0, origin);
-    if (spanMeters.y < 0.0) { return vec4f(0.0); }
+    if (spanMeters.y < 0.0) {
+      return emptyColorAt(input.ndc, input.position.xy);
+    }
     let hit = march(
       origin,
       direction,
@@ -104,24 +105,26 @@ ${traceWgsl}
       marchStepFactor(),
       MAX_MARCH_STEPS
     );
-    if (!hit.isHit) { return vec4f(0.0); }
+    if (!hit.isHit) { return emptyColorAt(input.ndc, input.position.xy); }
     let point = origin + direction * hit.distanceMeters;
-    // A flame emits its light, and is not shaded.
-    // @TODO Plan 37: tone map it, as the GLSL's shading does.
+    var outgoingLight = vec3f(0.0);
     if (hit.materialId > MATERIAL_FLAME_FIRST - 0.5) {
-      return srgbColorOf(flameRadianceAt(hit.materialId, point));
+      // A flame emits its own light, and is neither shaded nor reads a
+      // normal.
+      outgoingLight = flameRadianceAt(hit.materialId, point);
+    } else {
+      let normal = normalAt(point, HIDE_NONE);
+      outgoingLight = totalOf(
+        shadeAt(
+          hit.materialId,
+          normal,
+          point,
+          -direction,
+          keyShareAt(normal, point),
+          cavityOcclusionAt(hit.materialId, normal, point)
+        )
+      );
     }
-    // A worn metal plate's wear, as shadeAt() in the GLSL gates it.
-    var plateWear = vec3f(0.0);
-    if (
-      abs(hit.materialId - MATERIAL_PLATE) < 0.5 &&
-      isPlateTexture(PLATE_TEXTURE_WORN_METAL)
-    ) {
-      plateWear = plateWearAt(point);
-    }
-    return litColorOf(
-      cakeAlbedoOf(hit.materialId, plateWear, point),
-      normalAt(point, HIDE_NONE)
-    );
+    return outputColorOf(outgoingLight, input.ndc, input.position.xy);
   }
 `;

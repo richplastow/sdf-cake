@@ -43,14 +43,23 @@ Agent QA below writes `$SCRATCH`, `$UP` and `$RIGHT` as
    occlusionAt() join `app/src/webgpu/march/trace.js`
    ([Plan 35](35-wgsl-field-stack.md)'s Decision 6), since the mesh
    view calls occlusionAt() too. The WGSL shadeAt() takes the key
-   light's share and the occlusion as plain arguments: its caller
-   works both out first, under the GLSL's own guards, which give
-   occlusion only to a layer whose holes are open and a share only
-   where the normal faces the key light. The GLSL's `inout` pair and
-   its `NO_TERM` paths, by which shadeAt() calls the two itself, are
-   not ported; of its `out` values, one that only the reflected or the
-   refracted march reads is dropped, and any other comes back in a
-   returned struct.
+   light's share and the occlusion as plain arguments, and returns its
+   `ReflectedLight` alone:
+   `shadeAt(materialId, normal, point, toViewer, keyShare,
+   cavityOcclusion)`. Its caller works both numbers out first, under
+   the GLSL's own guards: occlusionAt() only for a layer with a hole
+   strength above 0 whose holes are not filled, and lightShareAt() only
+   where the normal faces the key light; otherwise it passes 1.0.
+   shadeAt() still fades the occlusion in with the hole strength, and
+   still gives the key light no share where the normal is turned from
+   it, as the GLSL's does, so a caller may pass 1.0 for either. The
+   GLSL's `inout` pair, its `NO_TERM` paths and `hidden`, which only
+   lightShareAt() reads, are not ported, nor are its three `out`
+   values, which only the reflected march reads. output.js also holds
+   `outputColorOf(light, ndc, position)`, the end of the GLSL's main():
+   the vignette's exposure and glow, the tone mapping, the colour space
+   and the dithering, for a hit and a flame alike. A miss is
+   `emptyColorAt(ndc, position)`.
 2. **Lighting is done in world space.** The GLSL converts the hit to
    view space because Three.js keeps its lights there. The WGSL keeps
    the hit in world space and reads the lights' world directions from
@@ -60,17 +69,28 @@ Agent QA below writes `$SCRATCH`, `$UP` and `$RIGHT` as
    r187's source, 25 December 2026), so the port uses Karis's
    approximation, from
    [Physically Based Shading on Mobile](https://www.unrealengine.com/en-US/blog/physically-based-shading-on-mobile),
-   cited beside it, returning the scale and bias pair that the chunk's
-   `material.dfg` holds. A texture would need a derivative-free sample
-   in compute, and the difference is a slightly different sheen.
+   cited beside it, returning the pair that the chunk's `material.dfg`
+   holds: `x`, which scales the specular colour, and `y`, which is
+   added to it. It is the formula of DFGApprox() in
+   [r160's chunk](https://raw.githubusercontent.com/mrdoob/three.js/r160/src/renderers/shaders/ShaderChunk/lights_physical_pars_fragment.glsl.js).
+   A texture would need a derivative-free sample in compute. Measured
+   against r187's table (26 December 2026), over roughness 0.045 to 1
+   and dotNV 0 to 1, `x` is off by 0.11 on average and 0.41 at most,
+   `y` by 0.012 and 0.087, their sum by 0.12 and 0.45, and the sum
+   never falls below 0.35 in either; a dielectric at roughness 0.3 to
+   0.9 takes an environment weight within 0.035 of the table's at dotNV
+   0.2 or more, and within 0.067 nearer grazing, while a metal of F0
+   0.8 at roughness 0.4 to 0.5, about the gold and copper plates, takes
+   11 to 21 % more direct highlight, which is accepted.
 4. **Tone mapping is the Neutral operator** at exposure 1, which is
    what `renderer.toneMapping = NeutralToneMapping` gives the WebGL
    picture, ported from `tonemapping_pars_fragment`.
 5. **No reflections and no refraction**, as the brief's Decision 8
    says: the march view never marches a reflected or a refracted ray. A
    translucent part shades as an opaque one of its own albedo.
-6. **Light and dark.** `frame.colorSchemeBlend`, `frame.sheenTint` and
-   `frame.grazingDim` are already packed by Plan 34; this plan is the
+6. **Light and dark.** `frame.colorSchemeBlend`, `frame.sheenTint`,
+   `frame.grazingDim`, `frame.viewportAspect`, the lights' colours and
+   the hemisphere light are already packed by Plan 34; this plan is the
    first to read them.
 7. **What the port resolves by hand**, since WGSL has no preprocessor
    and no `gl_FragCoord`:
@@ -81,19 +101,18 @@ Agent QA below writes `$SCRATCH`, `$UP` and `$RIGHT` as
      its index as the GLSL's loop treats it;
    - there is no ambient light and the exposure is 1, so neither is
      packed;
-   - dithering() and vignetteBackdrop() read `gl_FragCoord`, so each
-     takes the pixel's position as an argument, and the normalised
-     device coordinates come from the vertex shader, y up, since
-     WebGPU's fragment position has y down;
+   - dithering() reads `gl_FragCoord`, and vignetteBackdrop() calls
+     it, so each takes the pixel's position as an argument, and the
+     normalised device coordinates come from the vertex shader, y up,
+     since WebGPU's fragment position has y down;
    - with no `frameMode`, emptyColorAt() is vignetteBackdrop() of those
      coordinates;
    - `modFloor()`, which the brief's Decision 7 names, lives beside the
      port of `common`'s rand(), the one caller of `mod()`;
    - `PI` and `PI_HALF` are already declared, by
      [Plan 35](35-wgsl-field-stack.md)'s Decision 4;
-   - plateBumpNormal() is ported here, with shadeAt(), and reads the
-     plateWearAt() and plateHeightAt() of
-     [Plan 36](36-wgsl-field-whole.md).
+   - plateBumpNormal() is ported here, with shadeAt(), and both read
+     the plate's functions of [Plan 36](36-wgsl-field-whole.md).
 
 ## Steps
 
@@ -104,6 +123,9 @@ Agent QA below writes `$SCRATCH`, `$UP` and `$RIGHT` as
   Every function ported from a chunk carries that chunk's URL in a
   comment, and every function ported from the repo's GLSL keeps its
   name.
+- Changes `app/styles/main.css`: the comment above `--page-color` names
+  `webgpu/shading/output.js` beside `raymarch/vignette.js`, since both
+  hold copies of the two page colours, to be changed together.
 
 It should cite the pinned chunk beside each function taken from one
 (Agent QA 1).
@@ -115,17 +137,18 @@ It should cite the pinned chunk beside each function taken from one
      `output.js`.
 2. **Do:** `for f in shadeAt plateBumpNormal environmentRadianceAt totalOf; do grep -q "fn $f(" app/src/webgpu/shading/surface.js || echo "missing $f"; done; grep -q "fn emptyColorAt(" app/src/webgpu/shading/output.js || echo "missing emptyColorAt"`
    - **Expect:** prints nothing.
-3. **Do:** `for f in app/src/webgpu/shading/*.js; do node --check "$f"; done; awk 'length > 80 { print FILENAME ":" FNR }' app/src/webgpu/shading/*.js`
-   - **Expect:** prints nothing.
+3. **Do:** `for f in app/src/webgpu/shading/*.js; do node --check "$f"; done; awk 'length > 80 && !/https:/ { print FILENAME ":" FNR }' app/src/webgpu/shading/*.js`
+   - **Expect:** prints nothing. A line that holds a citation's URL, which
+     no wrap can shorten, is exempt.
 
 ### Step 2: The march view shades with them
 
 - Changes `app/src/webgpu/march/trace.js`: ports lightShareAt(),
   eatenFaceTermAt() and occlusionAt() (Decision 1).
 - Changes `app/src/webgpu/march/shader.js`: replaces the provisional
-  colours with shadeAt(), then the vignette, the tone mapping, the
-  colour space and the dithering; and draws emptyColorAt() where the
-  ray misses.
+  colours, litColorOf() and srgbColorOf() with shadeAt(), then
+  outputColorOf(), which a flame's flameRadianceAt() goes through too;
+  and draws emptyColorAt() where the ray misses.
 - Changes `app/src/webgpu/renderer.js` and `uniforms.js` only as the
   shader needs.
 
@@ -138,15 +161,15 @@ the sponge, the cream or the plate, in the dark scheme and in the light
 one (Agent QA 1 to 3, Manual QA 2 and 3).
 
 It should cast the key light's soft shadow from the cake onto the plate
-and into the cut, and from a decoration onto the topping (Agent QA 1,
-Manual QA 4).
+and into the cut, and from a decoration onto the topping (Agent QA 1
+and 2, Manual QA 4).
 
 It should darken and warm the crumb's cavities, as WebGL's occlusion
-does at `max` (Agent QA 1, Manual QA 5).
+does at `max` (Agent QA 2, Manual QA 5).
 
 It should shine a metal plate, show a worn one's dents and scratches,
-and tint the back light's rim, where the recipe has them (Agent QA 2,
-Manual QA 6).
+and tint the back light's rim, where the recipe has them (Agent QA 2
+and 3, Manual QA 6).
 
 It should glow a candle's flame in its own light, brighter than
 anything lit (Agent QA 1, Manual QA 4).
@@ -157,29 +180,56 @@ QA 7).
 
 It should keep the lights beside the viewer as the turntable turns: the
 highlights and the shadow stay put on screen while the cake turns under
-them (Manual QA 4).
+them (Agent QA 4, Manual QA 4).
 
 **Agent QA**
 
 1. **Do:** `node .claude/tools/browser-check.mjs --scratch $SCRATCH --reduced-motion yes --url "http://localhost:2222/?renderer=webgpu#4" --eval "$UP; $RIGHT" --settle 8000 --out $SCRATCH/37-4-webgpu.png`, then the same with `--url "http://localhost:2222/?shadows=max&occlusion=max&reflections=off#4"` and `--out $SCRATCH/37-4-webgl.png`; open both.
    - **Expect:** `console: 0 errors, 0 warnings` both times. The two
      cakes agree in colour, brightness, shadow and the darkness of the
-     pores. Say in the Audit entry what still differs.
-2. **Do:** the same pair for `#1`, `#2` and `#artemis-offering`, one
-   run at a time.
+     pores. Say in the Audit entry what still differs. The WebGL
+     pictures are taken afresh, with that query, as Plan 36's were taken
+     with reflections on; keep every `37-*-webgl.png`, which stays true
+     while the GLSL and macOS's appearance do.
+2. **Do:** the same pair, one run at a time, for `#1`, `#2` and
+   `#artemis-offering` with `$UP; $RIGHT`; for `#banh-bo`, the whole
+   cake with its least slice gone (`$UP` alone), whose sides show
+   pores; and for `#bolo-formigueiro`, eaten to its last wedge (`$UP`,
+   then four presses of the Right arrow), where a cut face looks at the
+   camera.
    - **Expect:** the same agreement, but for a translucent topping,
      which WebGPU draws opaque, and `console: 0 errors, 0 warnings`
-     every time.
-3. **Do:** Agent QA 1's two commands with
+     every time. `#banh-bo`'s pores are as dark and warm in both, and
+     `#bolo-formigueiro`'s cut face and the plate behind it are lit and
+     shadowed alike.
+3. **Do:** Agent QA 1's two commands for page `#3`, whose strawberry
+   icing alone rims magenta, which Dark Mode's deep red barely shows,
+   with
    `--eval "window.dispatchEvent(new KeyboardEvent('keydown', { key: 't' })); $UP; $RIGHT"`,
    whose one press of `t` moves the colour scheme from System to Light
    in the check's fresh profile, and with
-   `--out $SCRATCH/37-4-light-webgpu.png` and `37-4-light-webgl.png`.
-   - **Expect:** both pictures on a light page, and agreeing with each
-     other as Agent QA 1's did. If Agent QA 1's pictures were already
-     on a light page, because macOS is in its light appearance, press
-     `t` twice here, which the cycle of System, Light, Dark makes Dark,
-     and expect a dark page.
+   `--out $SCRATCH/37-3-light-webgpu.png` and `37-3-light-webgl.png`.
+   - **Expect:** both pictures on a light page, the icing's rim of the
+     same tint in both, and agreeing with each other as Agent QA 1's
+     did, but for the jam, which WebGPU draws opaque. If Agent QA 1's
+     pictures were already on a light page, because macOS is in its
+     light appearance, also take Agent QA 1's pair with `t` pressed
+     twice, which the cycle of System, Light, Dark makes Dark, and
+     expect a dark page.
+4. **Do:** Agent QA 1's first command without `--reduced-motion yes`,
+   three times, one run at a time: with `--settle 5000` and
+   `--out $SCRATCH/37-turn-1.png`, `--settle 12500` and
+   `37-turn-2.png`, then `--settle 20000` and `37-turn-3.png`. The
+   turntable turns 12 degrees a second, so each picture is about a
+   quarter turn on from the last. Open all three.
+   - **Expect:** `console: 0 errors, 0 warnings` every time, and the same
+     cake, eaten to the same step, turned: the cut faces the camera in
+     the first picture and is out of sight in the other two. In all
+     three, a candle's shadow falls on the topping behind it and to its
+     left, and the bright glint on the plate's near rim sits just right of
+     the middle. In the second and the third, the plate is in shadow to
+     the left of the cake and lit to its right. In the first, the eaten
+     side faces left, so the plate there is lit.
 
 ## Done when
 
@@ -231,7 +281,11 @@ until a first slice is eaten.
 
 - With WebGL's reflections on, a glossy plate or topping mirrors the
   cake in WebGL only.
-- A jam or glaze you can see through in WebGL is opaque in WebGPU.
+- A jam, a glaze, a cherry or a dried orange slice you can see through in
+  WebGL is opaque in WebGPU, so it is a little darker.
+- A gold or copper plate shines very slightly brighter in WebGPU, and a
+  cut face seen edge-on is very slightly darker, from the formula of
+  Decision 3.
 - WebGPU's march view is slow on a phone. It is the like-for-like port,
   kept to measure against; the mesh view replaces it from Plan 38.
 
@@ -250,3 +304,78 @@ until a first slice is eaten.
   calls occlusionAt(); a worn plate's dents are checked here; the
   light-scheme check allows for macOS in its light appearance. Still 9
   criteria and 8 Manual QA steps.
+- **2026-12-26T01:00:38Z** — **ruled**: by the run's review stage.
+  Decision 3 keeps Karis's formula after measuring it against r187's
+  table: it is furthest out at grazing views, and no texture or copied
+  table is worth a metal's 11 to 21 % brighter direct highlight.
+  Decision 1 now fixes what was open: shadeAt() takes six arguments and
+  returns its `ReflectedLight` alone, keeping the facing gate and the
+  occlusion's fade; output.js holds the end of main() as
+  outputColorOf(), so the march view and the mesh view share one copy;
+  and emptyColorAt() takes the position too. Decisions 6 and 7 are
+  worded to match the code.
+- **2026-12-26T01:00:38Z** — **reviewed**: the narrowed review. The
+  claims about Plans 34 to 36 and the GLSL hold, and the r187 chunks
+  named hold all the port needs. Added app/styles/main.css to Step 1,
+  for its comment on the page colours; the flame's tail to Step 2;
+  `#banh-bo` and `#bolo-formigueiro` to Agent QA 2, since `#4` shows no
+  sure pore or cut face; Agent QA 3 moved to `#3`, the one recipe that
+  rims magenta; the 80-column check now exempts citation URLs; and the
+  WebGL pictures are taken afresh. Still 9 criteria and 8 Manual QA
+  steps.
+- **2026-12-26T01:13:46Z** — **implemented**: stage 2 of the night's run, both
+  steps. Added `app/src/webgpu/shading/brdf.js`, `surface.js` and
+  `output.js`; changed `march/trace.js`, `march/shader.js` and the
+  comment in `app/styles/main.css`; rebuilt `docs/`. `renderer.js` and
+  `uniforms.js` needed nothing. The chunks' arguments that only unported
+  features read are dropped, as is the irradiance of
+  RE_IndirectSpecular_Physical(), which shadeAt() gives as 0. Every Agent
+  QA block passes: seven pairs of pictures, each with `console: 0 errors,
+  0 warnings`. A throwaway script set every ported function beside its
+  GLSL: only syntax and the plan's own departures differ, and all 37
+  shared constants are equal. Measured per pair, as the most any one
+  patch's mean differs in a channel, out of 255, translucent parts aside:
+  `#4` 0.9, red, icing's top; `#1` 0.3, shadowed plate; `#2` 0.8,
+  shadowed plate; `#artemis-offering` 4.3 brighter, red, the gold rim;
+  `#banh-bo` 0.4, top and plate; `#bolo-formigueiro` 1.4, the plate's
+  rim; `#3` in Light Mode 5.2 darker, blue, the cut face seen almost
+  edge-on. The corner agrees to 0.1 everywhere. The two largest are
+  Decision 3's formula and nothing else: with r187's own table in its
+  place, in a throwaway server, they fell to 0.1 and 0.3. What else
+  differs: `#2`'s jam, up to 28 darker, and `#1`'s cherries, 5 darker,
+  drawn opaque (Decision 5). Screenshots are `37-*.png` in the run's
+  session scratchpad. Manual QA steps unchanged; "Looks wrong, but
+  isn't" now names the cherry, the orange slice and the formula's traces.
+- **2026-12-26T01:13:46Z** — **verified**: Agent checks 1 to 7 pass: every module
+  parses, no long line but citation URLs in the changed files, files
+  served on 2222 and 2223, vendored checksums match, two builds
+  identical. No GLSL changed, so none was compiled. Beyond the plan, in
+  headless Chrome: `#2` from the built `docs/` in a tall window, 500 by
+  701 pixels, the narrowest Chrome gave when asked for 390 by 844; and
+  five presses of `r` in one page with motion on. Both had a clean
+  console. No other browser, device or frame rate was checked, and the
+  lights holding still as the turntable turns was not seen.
+- **2026-12-26T01:19:23Z** — **quality-checked**: round 1. Fixed: no code; the
+  criterion on the lights' place, which only Manual QA 4 proved, gains
+  Step 2's Agent QA 4. It passed: `37-turn-1.png` to `37-turn-3.png`, in
+  the run's session scratchpad, show one cake about a quarter turn apart,
+  each with `console: 0 errors, 0 warnings`; the candles' shadows fall
+  back and to the left in all three, the rim's glint moves 19 pixels at
+  most, and the plate left of the cake reads about 124 in red, out of
+  255, against 144 to 188 on its right, in the second and the third.
+  Deferred: cavityOcclusionAt() stays in `march/shader.js`, though it
+  reads only the field and belongs in `march/trace.js`, for Plan 39 to
+  move when it first needs it; Plan 40's Decision 5 gives shadeAt() an
+  albedo, which it does not take, and Plan 41's Decision 3 sums light in
+  a frame that outputColorOf() has already tone mapped and encoded, both
+  for those plans to settle. Verified fine: every function and struct
+  cited to an r187 chunk is in that chunk and says the same, read beside
+  it, MIN_LIGHT_ROUGHNESS, the diffuse's energy conservation and
+  computeSpecularOcclusion()'s dotNV included, and dfgApprox() is r160's;
+  a second throwaway script found the repo's own ported functions and
+  every shared constant equal to the GLSL's; `march/trace.js` and the
+  field use no name the shading declares; no per-frame JavaScript or GPU
+  resource changed. Step 1's Agent QA re-run; Step 2's Agent QA 1 to 3
+  stand from the implementation, with no edit since, their seven pairs
+  opened again. Agent checks 1 to 6 pass, and the build gave the same
+  files. No mutation test: the plan adds no pure JavaScript.
