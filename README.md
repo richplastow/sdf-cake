@@ -19,6 +19,14 @@ npx serve app -p 2222
 
 Use `ctrl+c` to stop the server.
 
+## Download the cake
+
+Help, opened by the Menu button or `h`, holds **Download 3D model**, which
+saves the cake on the page as it stands, such as `sdf-cake-4.glb`: a
+[glTF 2.0](https://registry.khronos.org/glTF/specs/2.0/glTF-2.0.html) binary
+file, with its colours in its vertices, that Blender and other 3D tools open.
+It needs a browser with WebGPU.
+
 ## Build
 
 `app/` is the source site, which runs unbuilt as above. `docs/` is the built

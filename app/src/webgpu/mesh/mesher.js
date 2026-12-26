@@ -6,7 +6,8 @@
  * shape changes, not a march's, paid for every pixel of every frame. The
  * decorations are left out of every face: instances.js draws them. A
  * translucent topping is left out of the stack's faces too, and traced as
- * faces of its own, the glaze shell, which glaze.js draws.
+ * faces of its own, the glaze shell, which glaze.js draws. The pipelines are
+ * made once a device, and the GLB export's meshes are traced with them too.
  */
 
 import {
@@ -484,32 +485,14 @@ export const resizeMeshes = (device, level, meshes) => {
   });
 };
 
-/** #### Creates the mesher, once its pipelines have compiled
- * - The stack is traced uncut, from a copy of the cake's uniforms with
- *   `CUT_UNIFORMS` at 0, so eating a slice traces nothing.
+/** #### Compiles the mesher's pipelines, with the bind group layouts they take
  * - Rejects where the shader or a pipeline is invalid. It compiles one
  *   pipeline at a time, as createMeshPass() in pass.js does.
- * @param cakeLayout The layout of the `cake` struct, from layoutOf().
- * @param cakeOffset Where the struct starts in `uniformBuffer`, in bytes.
  * @param device The device, from createDevice().
- * @param meshes The meshes to fill, from createMeshes().
- * @param uniformBuffer The buffer that holds the live `cake` struct.
- * @returns `counts`, kept up to date: `remeshCount`, how many times the
- *   faces have been traced, and `triangleCount`, how many triangles are
- *   drawn, dropped ones included; `rebind`, which takes up the grids and the
- *   buffers resizeMeshes() has given the meshes, and has the next update
- *   trace every face afresh; and `update`, which takes a
- *   GPUCommandEncoder, the packed cake uniforms as a Float32Array and an
- *   Int32Array, and the values they were packed from, says which meshes are
- *   drawn this frame, and encodes the work of any that are due.
+ * @returns `cakeBindGroupLayout` and `faceBindGroupLayout`, and the
+ *   `glazePipeline`, `indexPipeline`, `placePipeline` and `tracePipeline`.
  */
-export const createMesher = async ({
-  cakeLayout,
-  cakeOffset,
-  device,
-  meshes,
-  uniformBuffer,
-}) => {
+export const createMesherPipelines = async (device) => {
   const cakeBindGroupLayout = device.createBindGroupLayout({
     entries: [{ binding: 1, buffer: {}, visibility: GPUShaderStage.COMPUTE }],
     label: "mesher cake",
@@ -536,6 +519,51 @@ export const createMesher = async ({
   const indexPipeline = await createPipeline("indexMain");
   const placePipeline = await createPipeline("placeMain");
   const glazePipeline = await createPipeline("glazeMain");
+  return {
+    cakeBindGroupLayout,
+    faceBindGroupLayout,
+    glazePipeline,
+    indexPipeline,
+    placePipeline,
+    tracePipeline,
+  };
+};
+
+/** #### Creates the mesher of a set of meshes
+ * - The stack is traced uncut, from a copy of the cake's uniforms with
+ *   `CUT_UNIFORMS` at 0, so eating a slice traces nothing.
+ * @param cakeLayout The layout of the `cake` struct, from layoutOf().
+ * @param cakeOffset Where the struct starts in `uniformBuffer`, in bytes.
+ * @param device The device, from createDevice().
+ * @param meshes The meshes to fill, from createMeshes().
+ * @param pipelines The pipelines, from createMesherPipelines().
+ * @param uniformBuffer The buffer that holds the live `cake` struct.
+ * @returns `counts`, kept up to date: `remeshCount`, how many times the
+ *   faces have been traced, and `triangleCount`, how many triangles are
+ *   drawn, dropped ones included; `dispose`, which destroys the mesher's own
+ *   buffers, though not its meshes'; `rebind`, which takes up the grids and the
+ *   buffers resizeMeshes() has given the meshes, and has the next update
+ *   trace every face afresh; and `update`, which takes a
+ *   GPUCommandEncoder, the packed cake uniforms as a Float32Array and an
+ *   Int32Array, and the values they were packed from, says which meshes are
+ *   drawn this frame, and encodes the work of any that are due.
+ */
+export const createMesher = ({
+  cakeLayout,
+  cakeOffset,
+  device,
+  meshes,
+  pipelines,
+  uniformBuffer,
+}) => {
+  const {
+    cakeBindGroupLayout,
+    faceBindGroupLayout,
+    glazePipeline,
+    indexPipeline,
+    placePipeline,
+    tracePipeline,
+  } = pipelines;
 
   const uncutBuffer = device.createBuffer({
     label: "uncut cake",
@@ -628,6 +656,10 @@ export const createMesher = async ({
 
   return {
     counts,
+    dispose: () => {
+      uncutBuffer.destroy();
+      for (const faceBuffer of faceBuffers) faceBuffer.destroy();
+    },
     rebind: () => {
       faceBindGroups = meshes.map(bindFace);
       hasStarted = false;
@@ -698,7 +730,10 @@ const createGrid = (device, unscaledFace, level) => {
     indexBuffer: device.createBuffer({
       label: `${face.name} indices`,
       size: indexBytesOf(face),
-      usage: GPUBufferUsage.INDEX | GPUBufferUsage.STORAGE,
+      usage:
+        GPUBufferUsage.COPY_SRC |
+        GPUBufferUsage.INDEX |
+        GPUBufferUsage.STORAGE,
     }),
     vertexBuffer: device.createBuffer({
       label: `${face.name} vertices`,

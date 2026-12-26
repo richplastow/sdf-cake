@@ -10,6 +10,10 @@
  * that carries it to 0 never quite arrives. */
 export const GLAZE_MIN_TRANSLUCENCY = 0.001;
 
+/** How far outside the cake a cut face's point may lie, in metres, and still
+ * be kept: drawn by the screen, and exported in a GLB. */
+export const CUT_EDGE_EPSILON_METERS = 0.0005;
+
 /** A vertex's size, in bytes: its position and whether it is valid, then its
  * normal and a spare number, each a `vec4f`. */
 export const VERTEX_BYTES = 32;

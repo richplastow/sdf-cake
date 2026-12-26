@@ -26,7 +26,9 @@
  * ? open a modal Help and Settings dialog, which X closes, holding the same
  * three settings, the colour scheme, the turntable and the controls, as
  * toggles, then the rendering engine, WebGL or WebGPU, which R switches too;
- * the tour is paused while it is open. Its Performance button swaps it for the
+ * the tour is paused while it is open. Its Download 3D model button saves the
+ * cake as it stands as a GLB file, meshed by the WebGPU renderer, which it
+ * loads first where WebGL draws. Its Performance button swaps it for the
  * Performance popup, which is not modal, so the tour carries on and every
  * control and key still works: in Auto the app holds the highest quality that
  * keeps about 30 frames a second, on the pages that show a cake, and in Manual
@@ -146,7 +148,7 @@ import {
   renderScaleOf,
   stepLowestRatio,
 } from "./scene/render-scale.js";
-import { writeCakeUniforms } from "./sdf/cake.js";
+import { createCakeUniforms, writeCakeUniforms } from "./sdf/cake.js";
 import {
   createAutoplay,
   isAtEnd,
@@ -378,6 +380,10 @@ let engineWanted = engineOfQuery(isWebgpuAvailable, location.search);
 let engineDrawing = null;
 let webgpuRenderer = null;
 let webgpuStart = null;
+// Whether a model is being exported, and the object URL of the last one
+// offered, `null` before the first, which the next export revokes.
+let isExporting = false;
+let downloadUrl = null;
 // Which of its views the WebGPU engine draws, and what its canvas's
 // `data-detail`, `data-remesh-count` and `data-triangle-count` say, `null`
 // until written.
@@ -713,6 +719,17 @@ const showPageControls = (arrival) => {
   arrows.setPreviousDisabled(page.kind === "welcome");
   dialogs.showDialog(
     page.kind === "welcome" ? "welcome" : isCake ? null : page.id,
+  );
+  syncDownloadButton();
+};
+
+/** #### Enables the Download 3D model button where a model can be made
+ * - Disabled where WebGPU is not available, on a page with no cake, and
+ *   while an export runs.
+ */
+const syncDownloadButton = () => {
+  helpDialog.setDownloadDisabled(
+    !isWebgpuAvailable || isExporting || !isCakePage(PAGES[pageIndex]),
   );
 };
 
@@ -1233,6 +1250,7 @@ const giveUpWebgpu = (reason) => {
   webgpuRenderer = null;
   helpDialog.setWebgpuAvailable(false);
   syncHelpDialog();
+  syncDownloadButton();
   console.info(`WebGPU is not available, so WebGL draws: ${reason}`);
 };
 
@@ -1305,6 +1323,56 @@ const wantEngine = (engine) => {
   syncHelpDialog();
 };
 
+/** #### Offers a file for download, by a temporary link
+ * - The object URL is revoked when the next file replaces it, not at once:
+ *   the browser starts the download after click() returns, and only a request
+ *   already started outlives revocation, https://w3c.github.io/FileAPI/.
+ * @param buffer The file's ArrayBuffer, a GLB.
+ * @param fileName The name to save it as.
+ */
+const offerDownload = (buffer, fileName) => {
+  if (downloadUrl !== null) URL.revokeObjectURL(downloadUrl);
+  downloadUrl = URL.createObjectURL(
+    new Blob([buffer], { type: "model/gltf-binary" }),
+  );
+  const link = document.createElement("a");
+  link.href = downloadUrl;
+  link.download = fileName;
+  link.click();
+};
+
+/** #### Downloads the cake as it stands as a GLB file
+ * - The page's id and a copy of the cake's values are taken at the click, and
+ *   the file is made from the copy, so a visitor who walks on changes
+ *   nothing. The copy's topping is opaque.
+ * - In WebGL it first loads the WebGPU renderer, leaving the engine wanted,
+ *   and so the picture, as it was.
+ * - Auto judges no frame while it runs, and settles after.
+ * - A failure downloads nothing, and says why once, with `console.error()`.
+ */
+const downloadModel = async () => {
+  const page = PAGES[pageIndex];
+  if (!isWebgpuAvailable || isExporting || !isCakePage(page)) return;
+  const values = createCakeUniforms();
+  writeCakeUniforms(values, motion.values);
+  values.toppingTranslucency.value = 0;
+  isExporting = true;
+  syncDownloadButton();
+  try {
+    webgpuStart ??= loadWebgpuRenderer();
+    await webgpuStart;
+    if (webgpuRenderer === null) throw new Error("WebGPU is not available");
+    const buffer = await webgpuRenderer.exportGlb(values);
+    if (buffer !== null) offerDownload(buffer, `sdf-cake-${page.id}.glb`);
+  } catch (error) {
+    console.error(`The 3D model was not downloaded: ${error.message}`);
+  } finally {
+    isExporting = false;
+    syncDownloadButton();
+    if (autoState !== null) autoControllers[autoEngine].settle(autoState);
+  }
+};
+
 // The arrow keys on the welcome page and the interludes are gated here,
 // since src/ui/keys.js cancels them before any dialog sees them.
 connectKeys({
@@ -1355,6 +1423,7 @@ const helpDialog = connectHelpDialog({
   isTouch: () => touchScreen.matches,
   onClose: tooltip.hide,
   onControlsChange: (shown) => controlsToggle.setControlsShown(shown),
+  onDownload: downloadModel,
   onEngineChange: wantEngine,
   onOpen: tooltip.hide,
   onPerformance: () => performanceDialog.open(),
@@ -1614,7 +1683,7 @@ const renderFrame = (timestampMs) => {
   // controller a state from the levels the other reached, already settling, as
   // the time it would judge is the other's. While the engine wanted is still
   // being made the levels hold: its compiling slows the frames for a reason
-  // that will pass.
+  // that will pass. An export does the same.
   const engine = webgpuRenderer === null ? "webgl" : engineWanted;
   const isAutoDue = quality.mode === "auto" && engine === engineWanted;
   if (isAutoDue && engine !== autoEngine) {
@@ -1625,6 +1694,7 @@ const renderFrame = (timestampMs) => {
   if (
     isAutoDue &&
     !isLoading &&
+    !isExporting &&
     isCakePage(PAGES[pageIndex]) &&
     autoControllers[engine].step(
       renderScaleCeilingNow(),

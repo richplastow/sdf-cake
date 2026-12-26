@@ -5,6 +5,7 @@
  * material and pores read from the field, and the key light's shadow map.
  */
 
+import { toGlslFloat } from "../../sdf/decorations.js";
 import { traceWgsl } from "../march/trace.js";
 import { cakeWgsl } from "../sdf/cake.js";
 import { crumbWgsl } from "../sdf/crumb.js";
@@ -17,6 +18,7 @@ import { brdfWgsl } from "../shading/brdf.js";
 import { outputWgsl } from "../shading/output.js";
 import { surfaceWgsl } from "../shading/surface.js";
 import { uniformsWgsl } from "../uniforms.js";
+import { CUT_EDGE_EPSILON_METERS } from "./faces.js";
 import { glazeWgsl } from "./glaze.js";
 import { instancesWgsl } from "./instances.js";
 
@@ -58,8 +60,8 @@ ${instancesWgsl}
 ${glazeWgsl}
 
   // How far outside the cake a cut face's pixel may lie, in metres, and
-  // still be drawn.
-  const CUT_EDGE_EPSILON_METERS = 0.0005;
+  // still be drawn, from faces.js.
+  const CUT_EDGE_EPSILON_METERS = ${toGlslFloat(CUT_EDGE_EPSILON_METERS)};
   // The march from a pixel of the smooth mesh into the detailed field: how
   // far it goes, in metres, its most reads of the field, and how far off the
   // surface a pixel must lie, in metres, to march at all. A pore's pixel

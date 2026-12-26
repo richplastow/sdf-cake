@@ -5,17 +5,25 @@
  * and the query string does not ask for WebGL: it draws the same scene as the
  * WebGL renderer, from the same camera, lights and cake uniforms, on a canvas
  * of its own, by one of two views: the cake's field as triangles, at one of
- * four levels of detail, or marched for every pixel.
+ * four levels of detail, or marched for every pixel. It also writes the cake
+ * as a GLB file, in either view.
  */
 
 import { Matrix4 } from "three";
 import { createCakeUniforms } from "../sdf/cake.js";
 import { createDevice } from "./device.js";
+import { bakeMeshes, createBakePipelines } from "./export/bake.js";
+import { glbOf } from "./export/glb.js";
 import { createMarchPass } from "./march/pass.js";
 import { detailSettingsOf } from "./mesh/detail.js";
 import { scatterHalfCellsOf } from "./mesh/faces.js";
 import { createInstances, traceShapes } from "./mesh/instances.js";
-import { createMesher, createMeshes, resizeMeshes } from "./mesh/mesher.js";
+import {
+  createMesher,
+  createMesherPipelines,
+  createMeshes,
+  resizeMeshes,
+} from "./mesh/mesher.js";
 import { createMeshPass } from "./mesh/pass.js";
 import { writeKeyShadowMatrix } from "./mesh/shadow-map.js";
 import {
@@ -41,6 +49,8 @@ const DEPTH_REMAP_MATRIX = new Matrix4().set(
 );
 // What the march view, which meshes nothing, gives in place of the mesher's.
 const NO_COUNTS = { remeshCount: 0, triangleCount: 0 };
+// What an exported file says made it.
+const GLB_GENERATOR = "sdf-cake";
 
 /** #### Creates the WebGPU renderer, once its view's pipelines have compiled
  * - Reads the cake's values from the quad material's own uniforms, which
@@ -63,7 +73,10 @@ const NO_COUNTS = { remeshCount: 0, triangleCount: 0 };
  * @returns `counts`, kept up to date by each draw: `remeshCount`, how many
  *   times the cake has been meshed, and `triangleCount`, how many triangles
  *   its meshes hold; `dispose`, which frees all it made; `draw`, which draws
- *   one frame; `resize`, which takes the canvas's width and height, in CSS
+ *   one frame; `exportGlb`, which takes a copy of the cake's uniforms, its
+ *   topping opaque, and gives the ArrayBuffer of its GLB file, or `null` for
+ *   a cake of no triangle, one call at a time, changing nothing the screen
+ *   draws; `resize`, which takes the canvas's width and height, in CSS
  *   pixels, and the pixel ratio to draw at, sizes the canvas, and must be
  *   called before the first draw; and `setDetail`, which takes the mesh
  *   view's level of detail for the draws that follow. `setDetail` allocates
@@ -136,8 +149,13 @@ export const createWebgpuRenderer = async ({
   const frameValues = createFrameValues(camera, uniforms);
   writeDetailFlags(detailSettingsOf(detail), frameValues);
 
-  // The view's pass, and the mesher, which the march view has none of.
+  // The view's pass, and the mesher, which the march view has none of. The
+  // mesher's pipelines and the instances' shapes serve the export too, whose
+  // own pipelines are made at the first one.
   const passOptions = { bindGroup, bindGroupLayout, device, format };
+  let bakePipelines = null;
+  let instances = null;
+  let mesherPipelines = null;
   let mesher = null;
   let meshes = null;
   let pass;
@@ -145,14 +163,16 @@ export const createWebgpuRenderer = async ({
     if (view === "march") {
       pass = await createMarchPass(passOptions);
     } else {
-      const instances = createInstances({ device, frameValues, uniforms });
+      instances = createInstances({ device, frameValues, uniforms });
       meshes = createMeshes(device, detail);
       // In turn, not side by side, as createMeshPass() explains.
-      mesher = await createMesher({
+      mesherPipelines = await createMesherPipelines(device);
+      mesher = createMesher({
         cakeLayout,
         cakeOffset,
         device,
         meshes,
+        pipelines: mesherPipelines,
         uniformBuffer,
       });
       await traceShapes(device, instances);
@@ -197,6 +217,25 @@ export const createWebgpuRenderer = async ({
       pass.draw(encoder, context.getCurrentTexture().createView());
       commandBuffers[0] = encoder.finish();
       device.queue.submit(commandBuffers);
+    },
+    exportGlb: async (values) => {
+      // The march view draws no mesh, so these are made at its first export.
+      mesherPipelines ??= await createMesherPipelines(device);
+      if (instances === null) {
+        const made = createInstances({ device, frameValues, uniforms });
+        await traceShapes(device, made);
+        instances = made;
+      }
+      bakePipelines ??= await createBakePipelines(device);
+      const baked = await bakeMeshes({
+        bakePipelines,
+        cakeLayout,
+        device,
+        instances,
+        mesherPipelines,
+        values,
+      });
+      return glbOf({ generator: GLB_GENERATOR, meshes: baked });
     },
     resize: (width, height, pixelRatio) => {
       // Floored, as WebGLRenderer.setSize() does, so both canvases match.

@@ -768,6 +768,11 @@ html[data-engine="webgpu"] .scene:not(.scene-webgpu) {
   color: var(--cake-arrow-color);
 }
 
+.text-button[aria-disabled="true"] {
+  cursor: default;
+  opacity: var(--disabled-opacity);
+}
+
 /*
  * A key's name in a tooltip or a prompt, src/ui/rich-text.js and
  * index.html: a `<kbd>` drawn as a small keyboard key, a thin border on
@@ -1070,11 +1075,16 @@ html[data-engine="webgpu"] .scene:not(.scene-webgpu) {
   margin-block-start: var(--help-list-gap);
 }
 
-/* Set apart from the settings above: a block, so that its margin takes the
-   place of theirs rather than adding to it. */
-.help-dialog .modal-body > .performance-button {
+/* Help's two buttons, Performance with Download 3D model below it: each a
+   block, so that each stands on its own line and its margins take the place
+   of its neighbours' rather than adding to them. */
+.help-dialog .modal-body > :is(.performance-button, .download-button) {
   display: grid;
   inline-size: fit-content;
+}
+
+/* Set apart from the settings above. */
+.help-dialog .modal-body > .performance-button {
   margin-block-start: var(--performance-button-gap);
 }
 

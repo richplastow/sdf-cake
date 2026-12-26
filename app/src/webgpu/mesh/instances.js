@@ -17,7 +17,7 @@ import { toppingWgsl } from "../sdf/topping.js";
 import { uniformsWgsl } from "../uniforms.js";
 import { indexCountOf, VERTEX_BYTES, vertexCountOf } from "./faces.js";
 
-const CANDLE_KIND = kindNamed("candle").id;
+export const CANDLE_KIND = kindNamed("candle").id;
 // The cells of a shape's grid: longitudes by latitudes.
 const KIND_GRID_COLUMNS = 48;
 const KIND_GRID_ROWS = 24;
@@ -79,6 +79,15 @@ const SCATTER_MESHES = [
   undefined,
   ...DECORATION_KINDS.map(({ id }) => meshOf(SCATTER_GRID, id)),
 ];
+
+/** Where each drawn shape's mesh lies in the instances' vertex buffer: each a
+ * `grid` of `columns` by `rows`, and a `firstVertex`. `kinds` and `scatter`
+ * are indexed by decoration kind id, and `wick` is a candle's. */
+export const SHAPE_LAYOUT = {
+  kinds: KIND_MESHES,
+  scatter: SCATTER_MESHES,
+  wick: WICK_MESH,
+};
 
 /** #### The WGSL of the shapes: their distances and their normals
  * - A shape is a decoration kind, by its id, `SHAPE_FLAME`, a unit sphere,
@@ -653,9 +662,11 @@ const drawSlots = (pass, pipeline, uniforms) => {
   }
 };
 
-// Gives a grid's indices, two triangles a cell, as the mesher's indexMain
-// has them, its last column its first again.
-const gridIndicesOf = ({ columns, rows }) => {
+/** #### Gives a shape's grid's indices, two triangles a cell
+ * - As the mesher's indexMain has them, its last column its first again.
+ * @param grid The grid, of `columns` by `rows` cells.
+ */
+export const gridIndicesOf = ({ columns, rows }) => {
   const indices = [];
   for (let row = 0; row < rows; row++) {
     for (let column = 0; column < columns; column++) {
@@ -669,9 +680,12 @@ const gridIndicesOf = ({ columns, rows }) => {
   return indices;
 };
 
-// Tells whether a slot's decoration is drawn: one whose scale, the fourth
-// number of its placement, is above 0.
-const isSlotDrawn = (slot, uniforms) =>
+/** #### Tells whether a slot's decoration is drawn
+ * - One is whose scale, the fourth number of its placement, is above 0.
+ * @param slot The slot, below the cake's `decorationCount`.
+ * @param uniforms The cake's uniforms.
+ */
+export const isSlotDrawn = (slot, uniforms) =>
   uniforms.decorationPlacements.value[4 * slot + 3] > 0;
 
 /** Gives half a kind's size, as the WGSL of a vector. */

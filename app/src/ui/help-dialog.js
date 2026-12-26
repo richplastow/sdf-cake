@@ -1,12 +1,13 @@
-import { connectBouncyButton } from "./bouncy-button.js";
+import { connectBouncyButton, setButtonDisabled } from "./bouncy-button.js";
 import { connectModal, tooltipTextOf } from "./modal.js";
 
 /** #### Connects the Menu button and the Help and Settings modal
  * - Finds the `.help-dialog` element index.html holds, its Performance
- *   button, `.performance-button`, and the Menu button, `.menu-button`,
- *   which lies outside the controls so hiding them never hides it. The
- *   buttons bounce and activate like every other, and the Menu button has a
- *   tooltip, whose hint line shows only with a mouse.
+ *   button, `.performance-button`, its Download 3D model button,
+ *   `.download-button`, and the Menu button, `.menu-button`, which lies
+ *   outside the controls so hiding them never hides it. The buttons bounce
+ *   and activate like every other, and the Menu button has a tooltip, whose
+ *   hint line shows only with a mouse.
  * - The dialog is src/ui/modal.js's to open and close: it grows in from a
  *   point near the Menu button, over a scrim.
  * - A change of a radio calls the handler for its setting, and `sync`
@@ -17,16 +18,18 @@ import { connectModal, tooltipTextOf } from "./modal.js";
  *   `onOpen`, called as an open ends, each with no arguments, to hide any
  *   tooltip shown before, which a top-layer dialog would stand above;
  *   `onControlsChange`, called with whether the controls should show;
- *   `onEngineChange`, called with the rendering engine chosen, `"webgl"` or
- *   `"webgpu"`; `onPerformance`, called with no arguments when the
- *   Performance button activates; `onSchemeChange`, called with the colour
- *   scheme's mode, `"system"`, `"light"` or `"dark"`; `onTurntableChange`,
- *   called with whether the turntable should turn; and `tooltip`, from
- *   connectTooltip().
+ *   `onDownload`, called with no arguments when the Download 3D model
+ *   button activates; `onEngineChange`, called with the rendering engine
+ *   chosen, `"webgl"` or `"webgpu"`; `onPerformance`, called with no
+ *   arguments when the Performance button activates; `onSchemeChange`, called
+ *   with the colour scheme's mode, `"system"`, `"light"` or `"dark"`;
+ *   `onTurntableChange`, called with whether the turntable should turn; and
+ *   `tooltip`, from connectTooltip().
  * @returns `close`, which starts to close the modal; `isOpen`, giving
  *   whether it is open and not closing; `open`, which opens it;
- *   `setWebgpuAvailable`, taking whether the WebGPU engine can be chosen,
- *   which enables or disables its radio; and `sync`, taking
+ *   `setDownloadDisabled`, taking whether the Download 3D model button is
+ *   disabled; `setWebgpuAvailable`, taking whether the WebGPU engine can be
+ *   chosen, which enables or disables its radio; and `sync`, taking
  *   `controlsShown`, `engine`, `schemeMode` and `turntableOn`, which checks
  *   the matching radios.
  */
@@ -34,6 +37,7 @@ export const connectHelpDialog = ({
   isTouch,
   onClose,
   onControlsChange,
+  onDownload,
   onEngineChange,
   onOpen,
   onPerformance,
@@ -44,9 +48,16 @@ export const connectHelpDialog = ({
   const dialog = document.querySelector(".help-dialog");
   const menuButton = document.querySelector(".menu-button");
   const performanceButton = dialog?.querySelector(".performance-button");
-  if (dialog === null || menuButton === null || performanceButton === null) {
+  const downloadButton = dialog?.querySelector(".download-button");
+  if (
+    dialog === null ||
+    menuButton === null ||
+    performanceButton === null ||
+    downloadButton === null
+  ) {
     throw new Error(
-      "No help dialog: .help-dialog, .menu-button, .performance-button",
+      "No help dialog: .help-dialog, .menu-button, .performance-button, " +
+        ".download-button",
     );
   }
   const radios = new Map(
@@ -68,6 +79,7 @@ export const connectHelpDialog = ({
   connectBouncyButton(performanceButton, onPerformance, {
     waitsForAnimation: true,
   });
+  connectBouncyButton(downloadButton, onDownload);
   tooltip.attach(
     menuButton,
     () => tooltipTextOf("Help and settings", "h", "open", isTouch()),
@@ -95,6 +107,9 @@ export const connectHelpDialog = ({
     close: modal.close,
     isOpen: modal.isOpen,
     open: modal.open,
+    setDownloadDisabled: (isDisabled) => {
+      setButtonDisabled(downloadButton, isDisabled);
+    },
     setWebgpuAvailable: (isAvailable) => {
       radios.get("renderer/webgpu").disabled = !isAvailable;
     },
