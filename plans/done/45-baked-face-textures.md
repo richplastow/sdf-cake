@@ -37,16 +37,16 @@ reads of a texture for each pixel cost nothing that shows, which is why
 a few more are expected to be cheap. `shading=flat` reads no texture, so
 60 is the most this plan can reach, not a promise.
 
-It builds on [Plan 39](39-mesh-pixels.md), which shades the mesh from
-the field, and [Plan 42](42-mesh-detail.md), whose Detail lever it
+It builds on [Plan 39](../todo/39-mesh-pixels.md), which shades the mesh from
+the field, and [Plan 42](../todo/42-mesh-detail.md), whose Detail lever it
 changes the meaning of. It feeds
-[Plan 46](46-unsampled-changes.md), which draws a changing cake without
+[Plan 46](../todo/46-unsampled-changes.md), which draws a changing cake without
 antialiasing. The GLB download's own bake, per vertex, in
 `app/src/webgpu/export/bake.js`, is a different thing and is left alone.
 
 Agent QA below writes `$SCRATCH` for the session's scratchpad and
 `$MESH` for `document.querySelector('canvas.scene-webgpu').dataset`, as
-[Plan 42](42-mesh-detail.md#context) does. Start and stop the server on
+[Plan 42](../todo/42-mesh-detail.md#context) does. Start and stop the server on
 2222 as CLAUDE.md's [Agent checks](../../CLAUDE.md#agent-checks) say,
 and run one headless check at a time.
 
@@ -548,3 +548,6 @@ committed, pushed and published, and the Galaxy Z Flip4 in energy saver.
   uniform copy and `NON_BAKE_UNIFORMS` by reading; 11 of 13 wrong
   versions of the schedule were caught, one is equivalent, and the new case
   catches the last; every Agent QA line and agent checks 1 to 7
+- **2026-12-27T00:03:06Z** — **done**: the Lead Developer reports that all
+  Manual QA passed. The phone’s frame rates and settled levels were
+  not passed on. Moved to `plans/done/`

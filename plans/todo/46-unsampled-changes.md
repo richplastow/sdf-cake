@@ -6,13 +6,13 @@ type: plan
 
 ## Context
 
-After [Plan 45](45-baked-face-textures.md) a still cake is drawn from
+After [Plan 45](../done/45-baked-face-textures.md) a still cake is drawn from
 baked textures, and only a changing one reads the field for each pixel.
 Antialiasing multiplies that cost: on a Galaxy Z Flip4 the live view ran
 at 14 to 43 frames a second with `samples=1`, against 8 to 30 with the
 four samples a pixel of
 [pass.js](../../app/src/webgpu/mesh/pass.js) (26 December 2026, the
-table in [Plan 45](45-baked-face-textures.md#context)). A change lasts
+table in [Plan 45](../done/45-baked-face-textures.md#context)). A change lasts
 about a second and moves everything at once, so jagged edges during it
 pass unseen. This plan drops antialiasing for exactly those frames.
 
@@ -49,7 +49,7 @@ frame, and gives `sampleCount`, the samples of the frame just drawn, in
 **Agent QA**
 
 `$SCRATCH` and `$MESH` are as
-[Plan 45](45-baked-face-textures.md#context) writes them.
+[Plan 45](../done/45-baked-face-textures.md#context) writes them.
 
 1. **Do:** `node .claude/tools/browser-check.mjs --scratch $SCRATCH --url "http://localhost:2222/?detail=medium#4" --wait 6000 --out $SCRATCH/46-still.png --eval "$MESH.sampleCount"`
    **Expect:** `console: 0 errors, 0 warnings`, `4`, and smooth edges in

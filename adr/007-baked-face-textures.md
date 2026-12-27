@@ -1,7 +1,7 @@
 # ADR 007: Bake a still cake’s shading into textures
 
-- **Status:** proposed, 26 December 2026, until
-  [Plan 45](../plans/todo/45-baked-face-textures.md) passes the Lead
+- **Status:** accepted, 27 December 2026, when
+  [Plan 45](../plans/done/45-baked-face-textures.md) passed the Lead
   Developer’s manual QA
 - **Decided by:** the agents that drafted and reviewed Plan 45, for the Lead
   Developer to accept or overturn
