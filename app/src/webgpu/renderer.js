@@ -76,7 +76,9 @@ const GLB_GENERATOR = "sdf-cake";
  *   `bakeCount`, how many faces' textures have been baked, `liveFaceCount`,
  *   how many of the faces drawn that have textures were drawn from the field
  *   instead, as theirs were stale, `remeshCount`, how many times the cake has
- *   been meshed, and `triangleCount`, how many triangles its meshes hold;
+ *   been meshed, `sampleCount`, the samples a pixel of the frame just drawn,
+ *   fewer while a face is drawn from the field, and `triangleCount`, how many
+ *   triangles its meshes hold;
  *   `dispose`, which frees all it made, the device with it; `draw`, which
  *   takes the seconds since the last frame and draws one; `exportGlb`, which
  *   takes a copy of the cake's uniforms, its topping opaque, and gives the
@@ -216,12 +218,36 @@ export const createWebgpuRenderer = async ({
     throw error;
   }
 
+  // The pipelines made once the page draws, the second set of the mesh view's
+  // and the export's, are compiled in turn, as createMeshPass() explains.
+  let lastTurn = Promise.resolve();
+  const compileInTurn = (compile) => {
+    const turn = lastTurn.then(compile);
+    // A failure reaches the caller by `turn`, and must not stop the next turn.
+    lastTurn = turn.catch(() => {});
+    return turn;
+  };
+  // Without this set a changing cake is only slower to draw, so a failure is
+  // reported and the renderer kept.
+  const compileUnsampled = async () => {
+    try {
+      await compileInTurn(pass.compileUnsampled);
+    } catch (error) {
+      console.error(
+        `WebGPU: a changing cake stays antialiased: ${error.message}`,
+      );
+    }
+  };
+  // The march view's pass has no such set, and `samples=1` needs none.
+  let isUnsampledDue = Boolean(pass.compileUnsampled);
+
   const commandBuffers = [null]; // submitted each frame, its entry replaced
   let drawnDetail = detail;
   const counts = {
     bakeCount: 0,
     liveFaceCount: 0,
     remeshCount: 0,
+    sampleCount: 0,
     triangleCount: 0,
   };
   const updateCounts = () => {
@@ -264,19 +290,29 @@ export const createWebgpuRenderer = async ({
         faceTextures?.update(deltaSeconds, encoder, cakeFloats, cakeInts);
         updateCounts();
       }
-      pass.draw(encoder, context.getCurrentTexture().createView());
+      const canvasView = context.getCurrentTexture().createView();
+      // The march view's pass counts no samples.
+      counts.sampleCount =
+        pass.draw(encoder, canvasView, counts.liveFaceCount) ?? 0;
       commandBuffers[0] = encoder.finish();
       device.queue.submit(commandBuffers);
+      // Only now, so that the first frame does not wait for it.
+      if (isUnsampledDue) {
+        isUnsampledDue = false;
+        compileUnsampled();
+      }
     },
     exportGlb: async (values) => {
-      // The march view draws no mesh, so these are made at its first export.
-      mesherPipelines ??= await createMesherPipelines(device);
-      if (instances === null) {
-        const made = createInstances({ device, frameValues, uniforms });
-        await traceShapes(device, made);
-        instances = made;
-      }
-      bakePipelines ??= await createBakePipelines(device);
+      await compileInTurn(async () => {
+        // The march view draws no mesh, so these are made at its first export.
+        mesherPipelines ??= await createMesherPipelines(device);
+        if (instances === null) {
+          const made = createInstances({ device, frameValues, uniforms });
+          await traceShapes(device, made);
+          instances = made;
+        }
+        bakePipelines ??= await createBakePipelines(device);
+      });
       const baked = await bakeMeshes({
         bakePipelines,
         cakeLayout,

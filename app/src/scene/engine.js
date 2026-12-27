@@ -27,14 +27,17 @@ const DEFAULT_SHADOW_TAPS = 9;
  *   device. Only the WebGPU engine's mesh view reads them, and none is a
  *   lever: Auto neither sets one nor starts in Manual for one, so name a
  *   lever too, such as `detail=low`, to hold the levels still.
- * - `samples=1` draws one sample a pixel, with no antialiasing.
+ * - `samples=1` draws every frame one sample a pixel, with no antialiasing.
+ *   Without it, only the frames that shade a face from the field are drawn
+ *   so.
  * - `shading=flat` shades every face as one grey material, lit as ever, and
  *   reads the cake's field for no pixel's material, pores or colour. The
  *   decorations and the glaze shell keep their own.
  * - `shading=live` bakes no face into textures: a still cake is shaded from
  *   its field in every frame, as a changing one is, with simpler pores, so
  *   the frame rate says what the textures save. `shading=flat` bakes none
- *   either.
+ *   either. Both therefore draw a still cake one sample a pixel, so give
+ *   `samples=1` to both sides of a comparison with either.
  * - `shadow-taps` is how often a pixel reads the shadow map, 9, 4, 1 or 0:
  *   fewer give a harder edge, and 0 no shadow, and no shadow map drawn.
  * - Any other value is ignored, which leaves that cost in.
